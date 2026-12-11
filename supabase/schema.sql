@@ -633,6 +633,7 @@ $$;
 grant execute on function public.admin_create_hospital_with_admin(text, text, text, text, text, text, text) to authenticated;
 
 -- 4) 최고 관리자 전용: 병원 정보 및 해당 병원 관리자 수정
+drop function if exists public.admin_update_hospital(uuid, text, text, text, boolean, uuid, text, text, text);
 create or replace function public.admin_update_hospital(
   p_hospital_id uuid,
   p_name text,
@@ -704,6 +705,7 @@ $$;
 grant execute on function public.admin_update_hospital(uuid, text, text, text, boolean, uuid, text, text, text) to authenticated;
 
 -- 5) 병원 관리자 전용: 소속 병원 멤버(원무과 / 일반직원) 생성 (ID 기반)
+drop function if exists public.admin_create_member(uuid, text, text, text, text);
 create or replace function public.admin_create_member(
   p_hospital_id uuid,
   p_full_name text,
@@ -751,6 +753,7 @@ $$;
 grant execute on function public.admin_create_member(uuid, text, text, text, text) to authenticated;
 
 -- 6) 병원 관리자 전용: 소속 병원 멤버 정보/등급/비밀번호 수정 (ID 기반)
+drop function if exists public.admin_update_member(uuid, text, text, text, boolean, text);
 create or replace function public.admin_update_member(
   p_member_id uuid,
   p_full_name text,
@@ -1352,3 +1355,6 @@ begin
     alter publication supabase_realtime add table public.patients;
   end if;
 end $$;
+
+-- PostgREST 스키마 캐시 즉시 갱신
+notify pgrst, 'reload schema';
