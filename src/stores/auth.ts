@@ -83,10 +83,9 @@ export const useAuthStore = defineStore('auth', () => {
         return
       }
 
-      if (localStorage.getItem(DEMO_MODE_STORAGE_KEY) === '1') {
-        enterDemoMode()
-        return
-      }
+      // Supabase가 설정된 상태에서는 이전 데모 모드 플래그를 자동 해제하고 실서버 세션을 우선 확인
+      localStorage.removeItem(DEMO_MODE_STORAGE_KEY)
+      demoMode.value = false
 
       const {
         data: { session },
@@ -154,6 +153,7 @@ export const useAuthStore = defineStore('auth', () => {
         password,
         options: {
           data: { full_name: fullName },
+          emailRedirectTo: `${window.location.origin}${import.meta.env.BASE_URL}`,
         },
       })
       if (error) throw error
