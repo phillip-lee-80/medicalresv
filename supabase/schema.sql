@@ -5,6 +5,12 @@
 -- ============================================================================
 
 create extension if not exists pgcrypto with schema extensions;
+do $$
+begin
+  create extension if not exists pg_net with schema extensions;
+exception when others then
+  raise notice 'pg_net extension skipped: %', sqlerrm;
+end $$;
 
 -- 1. 병원 마스터 테이블
 create table if not exists public.hospitals (
@@ -962,6 +968,119 @@ as $$
 $$;
 
 grant execute on function public.super_admin_db_overview() to authenticated;
+
+-- 13) 병원 추가/이름변경 시 GitHub Pages 자동 재배포 (최고 관리자 설정용 비공개 토큰 저장소)
+create table if not exists public.system_integrations (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.system_integrations enable row level security;
+
+create or replace function public.save_github_deploy_token(p_token text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if public.current_user_role() <> 'super_admin' then
+    raise exception '시스템 최고 관리자만 설정할 수 있습니다.';
+  end if;
+
+  if coalesce(trim(p_token), '') = '' then
+    delete from public.system_integrations where key = 'github_deploy_token';
+  else
+    insert into public.system_integrations (key, value, updated_at)
+    values ('github_deploy_token', trim(p_token), now())
+    on conflict (key) do update set value = excluded.value, updated_at = now();
+  end if;
+end;
+$$;
+
+grant execute on function public.save_github_deploy_token(text) to authenticated;
+
+create or replace function public.has_github_deploy_token()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists(
+    select 1 from public.system_integrations
+    where key = 'github_deploy_token' and value <> ''
+  ) and public.current_user_role() = 'super_admin';
+$$;
+
+grant execute on function public.has_github_deploy_token() to authenticated;
+
+create or replace function public.trigger_github_pages_deploy()
+returns boolean
+language plpgsql
+security definer
+set search_path = public, net
+as $$
+declare
+  v_token text;
+begin
+  select value into v_token
+  from public.system_integrations
+  where key = 'github_deploy_token'
+  limit 1;
+
+  if coalesce(v_token, '') = '' then
+    return false;
+  end if;
+
+  if not exists (select 1 from pg_namespace where nspname = 'net') then
+    return false;
+  end if;
+
+  perform net.http_post(
+    url := 'https://api.github.com/repos/phillip-lee-80/medicalresv/actions/workflows/deploy.yml/dispatches',
+    headers := jsonb_build_object(
+      'Accept', 'application/vnd.github+json',
+      'Authorization', 'Bearer ' || v_token,
+      'X-GitHub-Api-Version', '2022-11-28',
+      'Content-Type', 'application/json'
+    ),
+    body := '{"ref":"main"}'::jsonb
+  );
+
+  return true;
+exception when others then
+  return false;
+end;
+$$;
+
+grant execute on function public.trigger_github_pages_deploy() to authenticated;
+
+create or replace function public.on_hospital_change_redeploy()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' then
+    perform public.trigger_github_pages_deploy();
+  elsif tg_op = 'UPDATE' then
+    if new.name is distinct from old.name
+       or new.slug is distinct from old.slug
+       or new.is_active is distinct from old.is_active then
+      perform public.trigger_github_pages_deploy();
+    end if;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_hospitals_auto_redeploy on public.hospitals;
+create trigger trg_hospitals_auto_redeploy
+  after insert or update on public.hospitals
+  for each row execute function public.on_hospital_change_redeploy();
 
 -- ============================================================================
 -- Row Level Security (RLS) 정책 (병원별 데이터 엄격 격리)

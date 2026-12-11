@@ -285,6 +285,28 @@ export const useAuthStore = defineStore('auth', () => {
     return rows[0] || null
   }
 
+  async function hasGithubDeployToken(): Promise<boolean> {
+    if (!supabase || !isSuperAdmin.value) return false
+    const { data, error } = await supabase.rpc('has_github_deploy_token')
+    if (error) return false
+    return Boolean(data)
+  }
+
+  async function saveGithubDeployToken(token: string) {
+    if (!supabase || !isSuperAdmin.value) {
+      throw new Error('최고 관리자 권한이 필요합니다.')
+    }
+    const { error } = await supabase.rpc('save_github_deploy_token', { p_token: token })
+    if (error) throw new Error(error.message)
+  }
+
+  async function triggerGithubPagesDeploy(): Promise<boolean> {
+    if (!supabase || !isSuperAdmin.value) return false
+    const { data, error } = await supabase.rpc('trigger_github_pages_deploy')
+    if (error) throw new Error(error.message)
+    return Boolean(data)
+  }
+
   // ============================================================================
   // 병원 관리자(admin) 멤버 및 본인 계정 관리 기능
   // ============================================================================
@@ -383,6 +405,9 @@ export const useAuthStore = defineStore('auth', () => {
     updateHospital,
     fetchMonthlyHospitalStats,
     fetchSuperDbOverview,
+    hasGithubDeployToken,
+    saveGithubDeployToken,
+    triggerGithubPagesDeploy,
     createMember,
     updateMember,
     updateMyCredentials,
