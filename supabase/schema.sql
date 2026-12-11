@@ -867,6 +867,71 @@ $$;
 
 grant execute on function public.super_admin_monthly_stats(text) to authenticated;
 
+-- 9) 병원별 데이터 건수 및 용량 현황 조회 (무료 500MB 모니터링용)
+create or replace function public.get_hospital_data_stats(p_hospital_id uuid)
+returns table (
+  patient_count bigint,
+  reservation_count bigint,
+  log_count bigint,
+  old_log_count bigint,
+  db_size_pretty text
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    (select count(*) from public.patients where hospital_id = p_hospital_id) as patient_count,
+    (select count(*) from public.reservations where hospital_id = p_hospital_id) as reservation_count,
+    (select count(*) from public.reservation_logs where hospital_id = p_hospital_id) as log_count,
+    (select count(*) from public.reservation_logs where hospital_id = p_hospital_id and created_at < now() - interval '6 months') as old_log_count,
+    pg_size_pretty(pg_database_size(current_database())) as db_size_pretty
+  where public.current_user_role() = 'super_admin'
+     or (public.current_user_role() = 'admin' and p_hospital_id = public.current_user_hospital_id());
+$$;
+
+grant execute on function public.get_hospital_data_stats(uuid) to authenticated;
+
+-- 10) N개월(기본 6개월) 이상 지난 감사 로그만 안전 정리 (예약/고객 이력은 보존)
+create or replace function public.prune_old_reservation_logs(
+  p_hospital_id uuid,
+  p_months integer default 6
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_deleted integer;
+begin
+  if public.current_user_role() <> 'super_admin'
+     and not (public.current_user_role() = 'admin' and p_hospital_id = public.current_user_hospital_id()) then
+    raise exception '관리자 권한이 필요합니다.';
+  end if;
+
+  delete from public.reservation_logs
+  where hospital_id = p_hospital_id
+    and created_at < now() - make_interval(months => greatest(1, p_months));
+
+  get diagnostics v_deleted = row_count;
+  return v_deleted;
+end;
+$$;
+
+grant execute on function public.prune_old_reservation_logs(uuid, integer) to authenticated;
+
+-- 11) Supabase Storage 백업 버킷 생성 (권한 허용 시 자동 생성)
+do $$
+begin
+  insert into storage.buckets (id, name, public)
+  values ('clinic-backups', 'clinic-backups', false)
+  on conflict (id) do nothing;
+exception when others then
+  raise notice 'Storage bucket setup skipped: %', sqlerrm;
+end $$;
+
 -- ============================================================================
 -- Row Level Security (RLS) 정책 (병원별 데이터 엄격 격리)
 -- ============================================================================
