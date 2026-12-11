@@ -91,7 +91,7 @@ async function fetchLogs() {
       .from('reservation_logs')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(200)
+      .limit(1000)
 
     const targetHospital =
       props.hospitalId ||
@@ -156,7 +156,7 @@ function roleBadgeClass(role: string): string {
           예약 변경 히스토리 (감사 로그)
         </h2>
         <p class="mt-0.5 text-xs text-slate-500">
-          예약 등록·내용 수정·예약확정·시술여부 체크·삭제 시 작업자와 변경 전/후 내역이 자동 기록됩니다. (최근 200건)
+          예약 등록·내용 수정·예약확정·시술여부 체크·삭제 시 작업자와 변경 전/후 내역이 자동 기록됩니다. (최근 1,000건)
         </p>
       </div>
 
