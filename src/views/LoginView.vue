@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Lock, User, ShieldCheck } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
+import type { Hospital } from '@/types'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const toast = useToastStore()
@@ -14,11 +16,76 @@ const password = ref('')
 const submitting = ref(false)
 const errorMessage = ref('')
 
+const hospitalSlug = computed(() => (route.params.hospitalSlug as string | undefined)?.toLowerCase() || '')
+const targetHospital = ref<Hospital | null>(null)
+const loadingHospital = ref(false)
+const hospitalNotFound = ref(false)
+
+async function loadTargetHospital() {
+  errorMessage.value = ''
+  hospitalNotFound.value = false
+  if (!hospitalSlug.value) {
+    targetHospital.value = null
+    return
+  }
+  loadingHospital.value = true
+  try {
+    const found = await auth.fetchHospitalBySlug(hospitalSlug.value)
+    if (!found || !found.is_active) {
+      targetHospital.value = null
+      hospitalNotFound.value = true
+    } else {
+      targetHospital.value = found
+    }
+  } finally {
+    loadingHospital.value = false
+  }
+}
+
+watch(hospitalSlug, () => {
+  loadTargetHospital()
+}, { immediate: true })
+
+const brandTitle = computed(() =>
+  targetHospital.value ? targetHospital.value.name : '영셀 병원 예약 관리 시스템',
+)
+
+const brandSubtitle = computed(() =>
+  targetHospital.value ? '영셀 병원 예약 관리 시스템' : '병원별 통합 방문예약 관리 플랫폼',
+)
+
+const brandInitial = computed(() =>
+  targetHospital.value ? targetHospital.value.name.trim().charAt(0) : '영',
+)
+
 async function handleSubmit() {
   errorMessage.value = ''
+  if (hospitalSlug.value && hospitalNotFound.value) {
+    errorMessage.value = '등록되지 않았거나 운영 중지된 병원입니다.'
+    return
+  }
+
   submitting.value = true
   try {
     const profile = await auth.signIn(loginId.value, password.value)
+
+    if (hospitalSlug.value) {
+      if (profile.role === 'super_admin') {
+        await auth.setActiveHospitalBySlug(hospitalSlug.value)
+        toast.success(`${profile.full_name}님, ${targetHospital.value?.name || hospitalSlug.value} 보드로 이동합니다.`)
+        router.push(`/${hospitalSlug.value}`)
+        return
+      }
+      if (auth.currentHospital?.slug !== hospitalSlug.value) {
+        await auth.signOut()
+        errorMessage.value = '해당 병원에 소속된 계정이 아닙니다.'
+        return
+      }
+      toast.success(`${profile.full_name}님, 환영합니다.`)
+      router.push(`/${hospitalSlug.value}`)
+      return
+    }
+
     toast.success(`${profile.full_name}님, 환영합니다.`)
     if (profile.role === 'super_admin') {
       router.push('/super/dashboard')
@@ -39,13 +106,20 @@ async function handleSubmit() {
   <div class="flex min-h-screen items-center justify-center bg-gradient-to-br from-emerald-50 via-slate-50 to-purple-50/40 p-4">
     <div class="w-full max-w-md space-y-5">
       <div class="text-center">
+        <img
+          v-if="targetHospital?.logo_url"
+          :src="targetHospital.logo_url"
+          :alt="brandTitle"
+          class="mx-auto mb-3 h-14 w-14 rounded-2xl border border-slate-200 object-cover shadow-md"
+        />
         <div
+          v-else
           class="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-2xl font-bold text-white shadow-md"
         >
-          영
+          {{ brandInitial }}
         </div>
-        <h1 class="text-2xl font-bold tracking-tight text-slate-900">영셀 병원 예약 관리 시스템</h1>
-        <p class="mt-1 text-sm text-slate-500">병원별 통합 방문예약 관리 플랫폼</p>
+        <h1 class="text-2xl font-bold tracking-tight text-slate-900">{{ brandTitle }}</h1>
+        <p class="mt-1 text-sm text-slate-500">{{ brandSubtitle }}</p>
       </div>
 
       <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -54,6 +128,13 @@ async function handleSubmit() {
           class="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
         >
           Supabase 환경변수(.env)가 설정되지 않았습니다. 관리자에게 문의하세요.
+        </div>
+
+        <div
+          v-else-if="hospitalSlug && hospitalNotFound && !loadingHospital"
+          class="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+        >
+          요청하신 병원 아이디(<code>/{{ hospitalSlug }}</code>)를 찾을 수 없거나 현재 운영 중지 상태입니다.
         </div>
 
         <form class="space-y-4" @submit.prevent="handleSubmit">
@@ -96,7 +177,7 @@ async function handleSubmit() {
 
           <button
             type="submit"
-            :disabled="submitting || !auth.isSupabaseConfigured"
+            :disabled="submitting || !auth.isSupabaseConfigured || (Boolean(hospitalSlug) && hospitalNotFound)"
             class="w-full rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60"
           >
             {{ submitting ? '로그인 중...' : '로그인' }}

@@ -20,6 +20,12 @@ const router = createRouter({
       component: LoginView,
       meta: { public: true },
     },
+    {
+      path: '/:hospitalSlug/login',
+      name: 'hospital-login',
+      component: LoginView,
+      meta: { public: true },
+    },
     // 시스템 최고 관리자 포털
     {
       path: '/super',
@@ -99,16 +105,20 @@ router.beforeEach(async (to) => {
     await auth.initialize()
   }
 
+  const slug = to.params.hospitalSlug as string | undefined
+
   if (to.meta.public) {
-    if (to.name === 'login' && auth.isAuthenticated) {
-      if (auth.isSuperAdmin) return '/super/dashboard'
+    if ((to.name === 'login' || to.name === 'hospital-login') && auth.isAuthenticated) {
+      if (auth.isSuperAdmin) {
+        return slug ? `/${slug}` : '/super/dashboard'
+      }
       if (auth.currentHospital?.slug) return `/${auth.currentHospital.slug}`
     }
     return true
   }
 
   if (!auth.isAuthenticated) {
-    return { name: 'login' }
+    return slug ? `/${slug}/login` : { name: 'login' }
   }
 
   if (to.meta.superOnly) {
@@ -119,10 +129,8 @@ router.beforeEach(async (to) => {
   }
 
   // 병원별 경로 접근 시 슬러그 확인 및 권한 격리
-  const slug = to.params.hospitalSlug as string | undefined
   if (slug) {
     if (auth.isSuperAdmin) {
-      // 최고 관리자가 특정 병원 보드를 열람하는 경우
       if (auth.currentHospital?.slug !== slug) {
         const found = await auth.setActiveHospitalBySlug(slug)
         if (!found) return '/super/hospitals'
@@ -130,7 +138,6 @@ router.beforeEach(async (to) => {
       return true
     }
 
-    // 일반 병원 직원은 본인 소속 병원 URL로만 접근 가능
     if (auth.currentHospital?.slug && auth.currentHospital.slug !== slug) {
       return `/${auth.currentHospital.slug}`
     }

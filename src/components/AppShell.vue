@@ -67,9 +67,10 @@ onUnmounted(() => {
 })
 
 async function handleLogout() {
+  const slug = hospitalSlug.value
   store.resetState()
   await auth.signOut()
-  router.push('/login')
+  router.push(slug ? `/${slug}/login` : '/login')
 }
 </script>
 
