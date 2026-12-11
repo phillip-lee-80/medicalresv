@@ -101,6 +101,29 @@ export interface DailyNotice {
   created_at?: string
 }
 
+export type ReservationLogAction = 'create' | 'update' | 'status_change' | 'delete'
+
+export interface ReservationLogChange {
+  old?: string | boolean | null
+  new?: string | boolean | null
+}
+
+export interface ReservationLog {
+  id: string
+  hospital_id: string | null
+  reservation_id: string | null
+  action: ReservationLogAction
+  actor_id: string | null
+  actor_name: string
+  actor_login_id: string
+  actor_role: UserRole | string
+  reservation_date: string | null
+  time_slot: string
+  patient_name: string
+  changes: Record<string, ReservationLogChange>
+  created_at: string
+}
+
 export interface ClinicSettings {
   max_per_slot: number
   treatment_presets: string[]

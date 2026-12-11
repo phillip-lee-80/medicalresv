@@ -10,18 +10,20 @@ import {
   Plus,
   X,
   Save,
+  History,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useReservationStore } from '@/stores/reservations'
 import { useToastStore } from '@/stores/toast'
 import { ROLE_META } from '@/constants/clinic'
+import ReservationLogsPanel from '@/components/ReservationLogsPanel.vue'
 import type { UserProfile } from '@/types'
 
 const auth = useAuthStore()
 const store = useReservationStore()
 const toast = useToastStore()
 
-type AdminTab = 'members' | 'account' | 'presets'
+type AdminTab = 'members' | 'account' | 'history' | 'presets'
 const activeTab = ref<AdminTab>('members')
 
 // 멤버 추가/수정 모달
@@ -243,6 +245,15 @@ async function handleSaveSettings() {
         <button
           type="button"
           class="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition"
+          :class="activeTab === 'history' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'"
+          @click="activeTab = 'history'"
+        >
+          <History class="h-3.5 w-3.5" />
+          변경 히스토리
+        </button>
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition"
           :class="activeTab === 'presets' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500'"
           @click="activeTab = 'presets'"
         >
@@ -414,7 +425,15 @@ async function handleSaveSettings() {
     </div>
 
     <!-- ================================================================ -->
-    <!-- 탭 3: 예약 프리셋 & 권한 정책 -->
+    <!-- 탭 3: 예약 변경 히스토리 -->
+    <!-- ================================================================ -->
+    <ReservationLogsPanel
+      v-else-if="activeTab === 'history'"
+      :hospital-id="auth.activeHospitalId"
+    />
+
+    <!-- ================================================================ -->
+    <!-- 탭 4: 예약 프리셋 & 권한 정책 -->
     <!-- ================================================================ -->
     <div v-else class="space-y-5">
       <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">

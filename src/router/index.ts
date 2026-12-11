@@ -9,6 +9,7 @@ import ImportExportView from '@/views/ImportExportView.vue'
 import AdminView from '@/views/AdminView.vue'
 import SuperDashboardView from '@/views/super/SuperDashboardView.vue'
 import SuperHospitalsView from '@/views/super/SuperHospitalsView.vue'
+import SuperLogsView from '@/views/super/SuperLogsView.vue'
 import SuperSettingsView from '@/views/super/SuperSettingsView.vue'
 
 const router = createRouter({
@@ -45,6 +46,11 @@ const router = createRouter({
           path: 'hospitals',
           name: 'super-hospitals',
           component: SuperHospitalsView,
+        },
+        {
+          path: 'logs',
+          name: 'super-logs',
+          component: SuperLogsView,
         },
         {
           path: 'settings',

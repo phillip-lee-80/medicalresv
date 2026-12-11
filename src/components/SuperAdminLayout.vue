@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
-import { LayoutDashboard, Building2, Settings, LogOut } from 'lucide-vue-next'
+import { LayoutDashboard, Building2, History, Settings, LogOut } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useReservationStore } from '@/stores/reservations'
 import { ROLE_META } from '@/constants/clinic'
@@ -13,6 +13,7 @@ const store = useReservationStore()
 const navItems = [
   { name: 'super-dashboard', label: '대시보드', to: '/super/dashboard', icon: LayoutDashboard },
   { name: 'super-hospitals', label: '병원관리', to: '/super/hospitals', icon: Building2 },
+  { name: 'super-logs', label: '변경 히스토리', to: '/super/logs', icon: History },
   { name: 'super-settings', label: '관리자 설정', to: '/super/settings', icon: Settings },
 ]
 

@@ -116,6 +116,28 @@ create table if not exists public.daily_notices (
 alter table public.daily_notices add column if not exists hospital_id uuid references public.hospitals(id) on delete cascade;
 create index if not exists idx_daily_notices_hospital_date on public.daily_notices(hospital_id, notice_date);
 
+-- 5-1. 예약 변경 히스토리(감사 로그) 테이블
+create table if not exists public.reservation_logs (
+  id uuid primary key default gen_random_uuid(),
+  hospital_id uuid references public.hospitals(id) on delete cascade,
+  reservation_id uuid,
+  action text not null check (action in ('create', 'update', 'status_change', 'delete')),
+  actor_id uuid,
+  actor_name text not null default '',
+  actor_login_id text not null default '',
+  actor_role text not null default '',
+  reservation_date date,
+  time_slot text default '',
+  patient_name text default '',
+  changes jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_reservation_logs_hospital_created
+  on public.reservation_logs(hospital_id, created_at desc);
+create index if not exists idx_reservation_logs_reservation_id
+  on public.reservation_logs(reservation_id);
+
 -- 6. 병원별 공통 설정 테이블 (구버전 단일 키 테이블이 있으면 안전하게 마이그레이션)
 do $$
 begin
@@ -286,6 +308,142 @@ drop trigger if exists trg_reservations_role_check on public.reservations;
 create trigger trg_reservations_role_check
   before insert or update on public.reservations
   for each row execute function public.enforce_reservation_role_permissions();
+
+-- 예약 등록/수정/상태변경/삭제 자동 감사 로그 트리거
+create or replace function public.log_reservation_changes()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_actor_name text := '시스템';
+  v_actor_login text := '';
+  v_actor_role text := '';
+  v_changes jsonb := '{}'::jsonb;
+  v_action text;
+  v_rec public.reservations%rowtype;
+begin
+  if v_uid is not null then
+    select full_name, coalesce(login_id, email), role
+      into v_actor_name, v_actor_login, v_actor_role
+    from public.profiles
+    where id = v_uid;
+
+    v_actor_name := coalesce(v_actor_name, '알 수 없음');
+    v_actor_login := coalesce(v_actor_login, '');
+    v_actor_role := coalesce(v_actor_role, '');
+  end if;
+
+  if tg_op = 'INSERT' then
+    v_rec := new;
+    v_action := 'create';
+    v_changes := jsonb_build_object(
+      'time_slot', jsonb_build_object('new', new.time_slot),
+      'patient_name', jsonb_build_object('new', new.patient_name),
+      'referrer', jsonb_build_object('new', new.referrer),
+      'treatment', jsonb_build_object('new', new.treatment),
+      'payment_note', jsonb_build_object('new', new.payment_note),
+      'notes', jsonb_build_object('new', new.notes)
+    );
+  elsif tg_op = 'DELETE' then
+    v_rec := old;
+    v_action := 'delete';
+    v_changes := jsonb_build_object(
+      'time_slot', jsonb_build_object('old', old.time_slot),
+      'patient_name', jsonb_build_object('old', old.patient_name),
+      'treatment', jsonb_build_object('old', old.treatment),
+      'confirm_status', jsonb_build_object('old', old.confirm_status)
+    );
+  elsif tg_op = 'UPDATE' then
+    v_rec := new;
+    if new.reservation_date is distinct from old.reservation_date then
+      v_changes := v_changes || jsonb_build_object('reservation_date', jsonb_build_object('old', old.reservation_date, 'new', new.reservation_date));
+    end if;
+    if new.time_slot is distinct from old.time_slot then
+      v_changes := v_changes || jsonb_build_object('time_slot', jsonb_build_object('old', old.time_slot, 'new', new.time_slot));
+    end if;
+    if new.referrer is distinct from old.referrer then
+      v_changes := v_changes || jsonb_build_object('referrer', jsonb_build_object('old', old.referrer, 'new', new.referrer));
+    end if;
+    if new.patient_name is distinct from old.patient_name then
+      v_changes := v_changes || jsonb_build_object('patient_name', jsonb_build_object('old', old.patient_name, 'new', new.patient_name));
+    end if;
+    if new.gender is distinct from old.gender then
+      v_changes := v_changes || jsonb_build_object('gender', jsonb_build_object('old', old.gender, 'new', new.gender));
+    end if;
+    if new.phone is distinct from old.phone then
+      v_changes := v_changes || jsonb_build_object('phone', jsonb_build_object('old', old.phone, 'new', new.phone));
+    end if;
+    if new.notes is distinct from old.notes then
+      v_changes := v_changes || jsonb_build_object('notes', jsonb_build_object('old', old.notes, 'new', new.notes));
+    end if;
+    if new.payment_note is distinct from old.payment_note then
+      v_changes := v_changes || jsonb_build_object('payment_note', jsonb_build_object('old', old.payment_note, 'new', new.payment_note));
+    end if;
+    if new.is_prepaid is distinct from old.is_prepaid then
+      v_changes := v_changes || jsonb_build_object('is_prepaid', jsonb_build_object('old', old.is_prepaid, 'new', new.is_prepaid));
+    end if;
+    if new.treatment is distinct from old.treatment then
+      v_changes := v_changes || jsonb_build_object('treatment', jsonb_build_object('old', old.treatment, 'new', new.treatment));
+    end if;
+    if new.highlight_type is distinct from old.highlight_type then
+      v_changes := v_changes || jsonb_build_object('highlight_type', jsonb_build_object('old', old.highlight_type, 'new', new.highlight_type));
+    end if;
+    if new.confirm_status is distinct from old.confirm_status then
+      v_changes := v_changes || jsonb_build_object('confirm_status', jsonb_build_object('old', old.confirm_status, 'new', new.confirm_status));
+    end if;
+    if new.treatment_status is distinct from old.treatment_status then
+      v_changes := v_changes || jsonb_build_object('treatment_status', jsonb_build_object('old', old.treatment_status, 'new', new.treatment_status));
+    end if;
+
+    if v_changes = '{}'::jsonb then
+      return null;
+    end if;
+
+    if (new.confirm_status is distinct from old.confirm_status or new.treatment_status is distinct from old.treatment_status)
+       and (v_changes - 'confirm_status' - 'treatment_status') = '{}'::jsonb then
+      v_action := 'status_change';
+    else
+      v_action := 'update';
+    end if;
+  end if;
+
+  insert into public.reservation_logs (
+    hospital_id,
+    reservation_id,
+    action,
+    actor_id,
+    actor_name,
+    actor_login_id,
+    actor_role,
+    reservation_date,
+    time_slot,
+    patient_name,
+    changes
+  ) values (
+    v_rec.hospital_id,
+    v_rec.id,
+    v_action,
+    v_uid,
+    v_actor_name,
+    v_actor_login,
+    v_actor_role,
+    v_rec.reservation_date,
+    v_rec.time_slot,
+    v_rec.patient_name,
+    v_changes
+  );
+
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_reservations_audit_log on public.reservations;
+create trigger trg_reservations_audit_log
+  after insert or update or delete on public.reservations
+  for each row execute function public.log_reservation_changes();
 
 -- ============================================================================
 -- 내부 사용자 생성 / 로그인 ID 조회 / 비밀번호 변경 RPC 함수
@@ -721,6 +879,7 @@ grant select, insert, update, delete on public.patients to authenticated;
 grant select, insert, update, delete on public.reservations to authenticated;
 grant select, insert, update, delete on public.daily_notices to authenticated;
 grant select, insert, update, delete on public.clinic_settings to authenticated;
+grant select on public.reservation_logs to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
 alter table public.hospitals enable row level security;
@@ -729,6 +888,7 @@ alter table public.patients enable row level security;
 alter table public.reservations enable row level security;
 alter table public.daily_notices enable row level security;
 alter table public.clinic_settings enable row level security;
+alter table public.reservation_logs enable row level security;
 
 -- hospitals: 공개적으로 병원명/로고/슬러그 조회 가능 (URL 접속 시 병원 확인용), 관리는 super_admin만
 drop policy if exists "hospitals_select" on public.hospitals;
@@ -854,6 +1014,14 @@ create policy "settings_manage" on public.clinic_settings
     or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
   )
   with check (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
+  );
+
+-- reservation_logs: 병원 관리자(소속 병원) 및 최고 관리자(전체)만 열람 가능
+drop policy if exists "reservation_logs_select" on public.reservation_logs;
+create policy "reservation_logs_select" on public.reservation_logs
+  for select using (
     public.current_user_role() = 'super_admin'
     or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
   );
