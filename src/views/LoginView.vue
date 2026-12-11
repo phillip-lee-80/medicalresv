@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Lock, User, ShieldCheck } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
+import { getRememberMePreference } from '@/lib/supabase'
 import { updateDocumentMeta } from '@/utils/seo'
 import type { Hospital } from '@/types'
 
@@ -14,6 +15,7 @@ const toast = useToastStore()
 
 const loginId = ref('')
 const password = ref('')
+const rememberMe = ref(getRememberMePreference())
 const submitting = ref(false)
 const errorMessage = ref('')
 
@@ -74,7 +76,7 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
-    const profile = await auth.signIn(loginId.value, password.value)
+    const profile = await auth.signIn(loginId.value, password.value, rememberMe.value)
 
     if (hospitalSlug.value) {
       if (profile.role === 'super_admin') {
@@ -173,6 +175,20 @@ async function handleSubmit() {
                 class="w-full rounded-xl border border-slate-300 py-2.5 pr-3 pl-9 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
               />
             </div>
+          </div>
+
+          <div class="flex items-center justify-between">
+            <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 select-none">
+              <input
+                v-model="rememberMe"
+                type="checkbox"
+                class="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>로그인 유지</span>
+            </label>
+            <span class="text-[11px] text-slate-400">
+              {{ rememberMe ? '브라우저를 닫아도 유지' : '창을 닫으면 자동 로그아웃' }}
+            </span>
           </div>
 
           <div

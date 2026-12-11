@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { isSupabaseConfigured, supabase } from '@/lib/supabase'
+import { isSupabaseConfigured, setRememberMePreference, supabase } from '@/lib/supabase'
 import type { Hospital, HospitalMonthlyStat, SuperDbOverview, UserProfile, UserRole } from '@/types'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -144,10 +144,11 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function signIn(loginIdOrEmail: string, password: string): Promise<UserProfile> {
+  async function signIn(loginIdOrEmail: string, password: string, rememberMe = true): Promise<UserProfile> {
     if (!supabase) {
       throw new Error('Supabase가 설정되지 않았습니다. .env 파일을 확인해주세요.')
     }
+    setRememberMePreference(rememberMe)
     loading.value = true
     try {
       const trimmed = loginIdOrEmail.trim()
