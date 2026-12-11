@@ -932,6 +932,37 @@ exception when others then
   raise notice 'Storage bucket setup skipped: %', sqlerrm;
 end $$;
 
+-- 12) 최고 관리자 대시보드: 전체 DB 사용 용량 및 테이블별 건수 조회 (무료 500MB 기준)
+create or replace function public.super_admin_db_overview()
+returns table (
+  db_size_bytes bigint,
+  db_size_pretty text,
+  limit_bytes bigint,
+  usage_percent numeric,
+  total_hospitals bigint,
+  total_patients bigint,
+  total_reservations bigint,
+  total_logs bigint
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    pg_database_size(current_database()) as db_size_bytes,
+    pg_size_pretty(pg_database_size(current_database())) as db_size_pretty,
+    524288000::bigint as limit_bytes,
+    round((pg_database_size(current_database())::numeric / 524288000::numeric) * 100, 2) as usage_percent,
+    (select count(*) from public.hospitals) as total_hospitals,
+    (select count(*) from public.patients) as total_patients,
+    (select count(*) from public.reservations) as total_reservations,
+    (select count(*) from public.reservation_logs) as total_logs
+  where public.current_user_role() = 'super_admin';
+$$;
+
+grant execute on function public.super_admin_db_overview() to authenticated;
+
 -- ============================================================================
 -- Row Level Security (RLS) 정책 (병원별 데이터 엄격 격리)
 -- ============================================================================

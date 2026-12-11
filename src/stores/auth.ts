@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
-import type { Hospital, HospitalMonthlyStat, UserProfile, UserRole } from '@/types'
+import type { Hospital, HospitalMonthlyStat, SuperDbOverview, UserProfile, UserRole } from '@/types'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<UserProfile | null>(null)
@@ -277,6 +277,14 @@ export const useAuthStore = defineStore('auth', () => {
     return (data || []) as HospitalMonthlyStat[]
   }
 
+  async function fetchSuperDbOverview(): Promise<SuperDbOverview | null> {
+    if (!supabase || !isSuperAdmin.value) return null
+    const { data, error } = await supabase.rpc('super_admin_db_overview')
+    if (error) throw new Error(error.message)
+    const rows = (data || []) as SuperDbOverview[]
+    return rows[0] || null
+  }
+
   // ============================================================================
   // 병원 관리자(admin) 멤버 및 본인 계정 관리 기능
   // ============================================================================
@@ -374,6 +382,7 @@ export const useAuthStore = defineStore('auth', () => {
     createHospitalWithAdmin,
     updateHospital,
     fetchMonthlyHospitalStats,
+    fetchSuperDbOverview,
     createMember,
     updateMember,
     updateMyCredentials,

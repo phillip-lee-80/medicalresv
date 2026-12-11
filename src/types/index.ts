@@ -33,6 +33,17 @@ export interface HospitalMonthlyStat {
   cancelled_count: number
 }
 
+export interface SuperDbOverview {
+  db_size_bytes: number
+  db_size_pretty: string
+  limit_bytes: number
+  usage_percent: number
+  total_hospitals: number
+  total_patients: number
+  total_reservations: number
+  total_logs: number
+}
+
 export interface UserProfile {
   id: string
   hospital_id: string | null

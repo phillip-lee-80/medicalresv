@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { LayoutDashboard, ExternalLink, RefreshCw, Building2 } from 'lucide-vue-next'
+import { LayoutDashboard, ExternalLink, RefreshCw, Building2, HardDrive } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
-import type { HospitalMonthlyStat } from '@/types'
+import type { HospitalMonthlyStat, SuperDbOverview } from '@/types'
 
 const auth = useAuthStore()
 const toast = useToastStore()
@@ -11,14 +11,20 @@ const toast = useToastStore()
 const now = new Date()
 const selectedMonth = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
 const stats = ref<HospitalMonthlyStat[]>([])
+const dbOverview = ref<SuperDbOverview | null>(null)
 const loading = ref(false)
 
 async function loadStats() {
   loading.value = true
   try {
-    stats.value = await auth.fetchMonthlyHospitalStats(selectedMonth.value)
+    const [monthly, overview] = await Promise.all([
+      auth.fetchMonthlyHospitalStats(selectedMonth.value),
+      auth.fetchSuperDbOverview(),
+    ])
+    stats.value = monthly
+    dbOverview.value = overview
   } catch (e) {
-    toast.error(e instanceof Error ? e.message : '월별 통계를 불러오지 못했습니다.')
+    toast.error(e instanceof Error ? e.message : '대시보드 데이터를 불러오지 못했습니다.')
   } finally {
     loading.value = false
   }
@@ -48,6 +54,13 @@ const totals = computed(() => {
 const maxHospitalTotal = computed(() =>
   Math.max(1, ...stats.value.map((s) => Number(s.total_count) || 0)),
 )
+
+const usagePercent = computed(() => Math.min(100, Number(dbOverview.value?.usage_percent || 0)))
+const usageBarClass = computed(() => {
+  if (usagePercent.value >= 85) return 'bg-rose-600'
+  if (usagePercent.value >= 70) return 'bg-amber-500'
+  return 'bg-emerald-600'
+})
 </script>
 
 <template>
@@ -59,7 +72,7 @@ const maxHospitalTotal = computed(() =>
           월별 병원 예약 현황 대시보드
         </h1>
         <p class="mt-0.5 text-xs text-slate-500">
-          선택한 월 기준으로 등록된 모든 병원의 예약·확정·시술완료 건수를 집계합니다.
+          선택한 월 기준으로 등록된 모든 병원의 예약·확정·시술완료 건수와 전체 DB 용량을 확인합니다.
         </p>
       </div>
 
@@ -78,6 +91,55 @@ const maxHospitalTotal = computed(() =>
           <RefreshCw class="h-3.5 w-3.5" :class="{ 'animate-spin': loading }" />
           새로고침
         </button>
+      </div>
+    </div>
+
+    <!-- 전체 DB 사용 용량 모니터링 카드 (무료 500MB 기준) -->
+    <div
+      v-if="dbOverview"
+      class="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+            <HardDrive class="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Supabase DB 사용 용량 (무료 플랜 500MB 기준)</h2>
+            <p class="text-xs text-slate-500">
+              전체 고객 <strong>{{ Number(dbOverview.total_patients).toLocaleString() }}명</strong> ·
+              전체 예약 <strong>{{ Number(dbOverview.total_reservations).toLocaleString() }}건</strong> ·
+              변경 로그 <strong>{{ Number(dbOverview.total_logs).toLocaleString() }}건</strong>
+            </p>
+          </div>
+        </div>
+
+        <div class="text-right">
+          <div class="text-base font-extrabold text-slate-900">
+            {{ dbOverview.db_size_pretty }}
+            <span class="text-xs font-medium text-slate-400">/ 500 MB</span>
+          </div>
+          <div
+            class="text-xs font-bold"
+            :class="
+              usagePercent >= 85
+                ? 'text-rose-600'
+                : usagePercent >= 70
+                  ? 'text-amber-600'
+                  : 'text-emerald-700'
+            "
+          >
+            {{ usagePercent }}% 사용 중
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+        <div
+          class="h-full rounded-full transition-all duration-300"
+          :class="usageBarClass"
+          :style="{ width: `${Math.max(2, usagePercent)}%` }"
+        />
       </div>
     </div>
 
