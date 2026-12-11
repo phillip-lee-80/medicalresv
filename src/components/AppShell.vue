@@ -14,6 +14,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useReservationStore } from '@/stores/reservations'
 import { useToastStore } from '@/stores/toast'
 import { ROLE_META } from '@/constants/clinic'
+import { updateDocumentMeta } from '@/utils/seo'
 
 const route = useRoute()
 const router = useRouter()
@@ -50,6 +51,21 @@ async function loadHospitalData() {
     toast.error(e instanceof Error ? e.message : '데이터를 불러오는 중 오류가 발생했습니다.')
   }
 }
+
+watch(
+  () => auth.currentHospital,
+  (hospital) => {
+    if (hospital) {
+      updateDocumentMeta({
+        title: `${hospital.name} | 영셀 병원 예약 관리 시스템`,
+        ogTitle: `${hospital.name} - 방문예약 관리`,
+        description: `${hospital.name} 방문예약 보드 · 원무과 확정/시술 체크 · 고객 이력 관리`,
+        appTitle: hospital.name,
+      })
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   () => auth.activeHospitalId,

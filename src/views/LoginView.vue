@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Lock, User, ShieldCheck } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
+import { updateDocumentMeta } from '@/utils/seo'
 import type { Hospital } from '@/types'
 
 const route = useRoute()
@@ -36,6 +37,12 @@ async function loadTargetHospital() {
       hospitalNotFound.value = true
     } else {
       targetHospital.value = found
+      updateDocumentMeta({
+        title: `${found.name} | 영셀 병원 예약 관리 시스템`,
+        ogTitle: `${found.name} - 방문예약 관리`,
+        description: `${found.name} 방문예약 보드 · 원무과 확정/시술 체크 · 고객 이력 관리`,
+        appTitle: found.name,
+      })
     }
   } finally {
     loadingHospital.value = false
