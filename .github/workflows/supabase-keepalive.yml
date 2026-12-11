@@ -1,0 +1,24 @@
+# Supabase 무료 플랜 7일 미사용 자동 일시정지(Pause) 방지 워크플로우
+# GitHub Repository Settings > Secrets and variables > Actions 에
+# SUPABASE_URL 과 SUPABASE_ANON_KEY 를 등록하면 5일마다 가볍게 핑을 보냅니다.
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    - cron: '0 0 */5 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        run: |
+          if [ -z "${{ secrets.SUPABASE_URL }}" ] || [ -z "${{ secrets.SUPABASE_ANON_KEY }}" ]; then
+            echo "Secrets not configured yet. Skipping."
+            exit 0
+          fi
+          curl -fsS "${{ secrets.SUPABASE_URL }}/rest/v1/clinic_settings?select=key&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}"
+          echo "Supabase keep-alive ping succeeded."
