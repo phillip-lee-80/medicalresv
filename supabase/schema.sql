@@ -641,7 +641,7 @@ create or replace function public.admin_update_hospital(
   p_is_active boolean,
   p_admin_id uuid default null,
   p_admin_name text default null,
-  p_admin_email text default null,
+  p_admin_login_id text default null,
   p_admin_password text default null
 )
 returns void
@@ -649,6 +649,9 @@ language plpgsql
 security definer
 set search_path = public, auth, extensions
 as $$
+declare
+  v_clean_login text;
+  v_internal_email text;
 begin
   if public.current_user_role() <> 'super_admin' then
     raise exception '시스템 최고 관리자만 병원 정보를 수정할 수 있습니다.';
@@ -663,15 +666,28 @@ begin
   where id = p_hospital_id;
 
   if p_admin_id is not null then
+    v_clean_login := nullif(lower(trim(coalesce(p_admin_login_id, ''))), '');
+
+    if v_clean_login is not null then
+      if exists (
+        select 1 from public.profiles
+        where lower(login_id) = v_clean_login and id <> p_admin_id
+      ) then
+        raise exception '이미 사용 중인 아이디입니다: %', v_clean_login;
+      end if;
+      v_internal_email := case when v_clean_login like '%@%' then v_clean_login else v_clean_login || '@youngcell.local' end;
+    end if;
+
     update public.profiles
     set
       full_name = coalesce(nullif(trim(p_admin_name), ''), full_name),
-      email = coalesce(nullif(lower(trim(p_admin_email)), ''), email)
+      login_id = coalesce(v_clean_login, login_id),
+      email = coalesce(v_internal_email, email)
     where id = p_admin_id and hospital_id = p_hospital_id;
 
-    if nullif(lower(trim(p_admin_email)), '') is not null then
+    if v_internal_email is not null then
       update auth.users
-      set email = lower(trim(p_admin_email)), updated_at = now()
+      set email = v_internal_email, updated_at = now()
       where id = p_admin_id;
     end if;
 
@@ -687,11 +703,11 @@ $$;
 
 grant execute on function public.admin_update_hospital(uuid, text, text, text, boolean, uuid, text, text, text) to authenticated;
 
--- 5) 병원 관리자 전용: 소속 병원 멤버(원무과 / 일반직원) 생성
+-- 5) 병원 관리자 전용: 소속 병원 멤버(원무과 / 일반직원) 생성 (ID 기반)
 create or replace function public.admin_create_member(
   p_hospital_id uuid,
   p_full_name text,
-  p_email text,
+  p_login_id text,
   p_password text,
   p_role text
 )
@@ -704,6 +720,7 @@ declare
   v_caller_role text := public.current_user_role();
   v_caller_hospital uuid := public.current_user_hospital_id();
   v_login_id text;
+  v_internal_email text;
 begin
   if v_caller_role not in ('super_admin', 'admin') then
     raise exception '관리자 권한이 필요합니다.';
@@ -717,11 +734,12 @@ begin
     raise exception '멤버 등급은 원무과(desk) 또는 일반직원(staff)만 지정할 수 있습니다.';
   end if;
 
-  v_login_id := lower(trim(p_email));
+  v_login_id := lower(trim(p_login_id));
+  v_internal_email := case when v_login_id like '%@%' then v_login_id else v_login_id || '@youngcell.local' end;
 
   return public._internal_create_auth_user(
     v_login_id,
-    p_email,
+    v_internal_email,
     p_password,
     trim(p_full_name),
     p_role,
@@ -732,11 +750,11 @@ $$;
 
 grant execute on function public.admin_create_member(uuid, text, text, text, text) to authenticated;
 
--- 6) 병원 관리자 전용: 소속 병원 멤버 정보/등급/비밀번호 수정
+-- 6) 병원 관리자 전용: 소속 병원 멤버 정보/등급/비밀번호 수정 (ID 기반)
 create or replace function public.admin_update_member(
   p_member_id uuid,
   p_full_name text,
-  p_email text,
+  p_login_id text,
   p_role text,
   p_is_active boolean,
   p_new_password text default null
@@ -750,7 +768,8 @@ declare
   v_caller_role text := public.current_user_role();
   v_caller_hospital uuid := public.current_user_hospital_id();
   v_target_hospital uuid;
-  v_clean_email text := lower(trim(p_email));
+  v_clean_login text := lower(trim(p_login_id));
+  v_internal_email text;
 begin
   if v_caller_role not in ('super_admin', 'admin') then
     raise exception '관리자 권한이 필요합니다.';
@@ -761,17 +780,27 @@ begin
     raise exception '소속 병원의 멤버만 수정할 수 있습니다.';
   end if;
 
+  if exists (
+    select 1 from public.profiles
+    where lower(login_id) = v_clean_login and id <> p_member_id
+  ) then
+    raise exception '이미 사용 중인 아이디입니다: %', v_clean_login;
+  end if;
+
+  v_internal_email := case when v_clean_login like '%@%' then v_clean_login else v_clean_login || '@youngcell.local' end;
+
   update public.profiles
   set
     full_name = trim(p_full_name),
-    email = v_clean_email,
+    login_id = v_clean_login,
+    email = v_internal_email,
     role = p_role,
     is_active = p_is_active
   where id = p_member_id;
 
   update auth.users
   set
-    email = v_clean_email,
+    email = v_internal_email,
     updated_at = now()
   where id = p_member_id;
 
@@ -800,7 +829,7 @@ as $$
 declare
   v_uid uuid := auth.uid();
   v_clean_login text := lower(trim(p_login_id));
-  v_new_email text;
+  v_internal_email text;
 begin
   if v_uid is null then
     raise exception '로그인이 필요합니다.';
@@ -813,17 +842,16 @@ begin
     raise exception '이미 사용 중인 아이디입니다.';
   end if;
 
+  v_internal_email := case when v_clean_login like '%@%' then v_clean_login else v_clean_login || '@youngcell.local' end;
+
   update public.profiles
   set
     login_id = v_clean_login,
+    email = v_internal_email,
     full_name = coalesce(nullif(trim(p_full_name), ''), full_name)
   where id = v_uid;
 
-  if v_clean_login like '%@%' then
-    v_new_email := v_clean_login;
-    update public.profiles set email = v_new_email where id = v_uid;
-    update auth.users set email = v_new_email, updated_at = now() where id = v_uid;
-  end if;
+  update auth.users set email = v_internal_email, updated_at = now() where id = v_uid;
 
   if nullif(p_new_password, '') is not null then
     update auth.users

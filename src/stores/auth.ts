@@ -218,19 +218,20 @@ export const useAuthStore = defineStore('auth', () => {
     slug: string
     logo_url: string
     admin_login_id: string
-    admin_email: string
     admin_password: string
     admin_name: string
   }) {
     if (!supabase || !isSuperAdmin.value) {
       throw new Error('최고 관리자 권한이 필요합니다.')
     }
+    const cleanId = payload.admin_login_id.trim().toLowerCase()
+    const internalEmail = cleanId.includes('@') ? cleanId : `${cleanId}@youngcell.local`
     const { data, error } = await supabase.rpc('admin_create_hospital_with_admin', {
       p_name: payload.name,
       p_slug: payload.slug,
       p_logo_url: payload.logo_url,
-      p_admin_login_id: payload.admin_login_id,
-      p_admin_email: payload.admin_email,
+      p_admin_login_id: cleanId,
+      p_admin_email: internalEmail,
       p_admin_password: payload.admin_password,
       p_admin_name: payload.admin_name,
     })
@@ -247,7 +248,7 @@ export const useAuthStore = defineStore('auth', () => {
     is_active: boolean
     admin_id?: string | null
     admin_name?: string
-    admin_email?: string
+    admin_login_id?: string
     admin_password?: string
   }) {
     if (!supabase || !isSuperAdmin.value) {
@@ -261,7 +262,7 @@ export const useAuthStore = defineStore('auth', () => {
       p_is_active: payload.is_active,
       p_admin_id: payload.admin_id || null,
       p_admin_name: payload.admin_name || null,
-      p_admin_email: payload.admin_email || null,
+      p_admin_login_id: payload.admin_login_id || null,
       p_admin_password: payload.admin_password || null,
     })
     if (error) throw new Error(error.message)
@@ -313,7 +314,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function createMember(payload: {
     full_name: string
-    email: string
+    login_id: string
     password: string
     role: 'desk' | 'staff'
   }) {
@@ -323,7 +324,7 @@ export const useAuthStore = defineStore('auth', () => {
     const { error } = await supabase.rpc('admin_create_member', {
       p_hospital_id: activeHospitalId.value,
       p_full_name: payload.full_name,
-      p_email: payload.email,
+      p_login_id: payload.login_id,
       p_password: payload.password,
       p_role: payload.role,
     })
@@ -334,7 +335,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function updateMember(payload: {
     id: string
     full_name: string
-    email: string
+    login_id: string
     role: 'desk' | 'staff' | 'admin'
     is_active: boolean
     new_password?: string
@@ -345,7 +346,7 @@ export const useAuthStore = defineStore('auth', () => {
     const { error } = await supabase.rpc('admin_update_member', {
       p_member_id: payload.id,
       p_full_name: payload.full_name,
-      p_email: payload.email,
+      p_login_id: payload.login_id,
       p_role: payload.role,
       p_is_active: payload.is_active,
       p_new_password: payload.new_password || null,

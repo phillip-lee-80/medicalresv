@@ -159,7 +159,7 @@ async function handleLogout() {
             <div class="hidden text-right sm:block">
               <div class="text-xs font-semibold text-slate-800">{{ auth.user.full_name }}</div>
               <div class="text-[11px] text-slate-500">
-                {{ auth.user.login_id || auth.user.email }}
+                ID: {{ auth.user.login_id || auth.user.email.split('@')[0] }}
               </div>
             </div>
             <span

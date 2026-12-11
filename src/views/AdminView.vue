@@ -33,7 +33,7 @@ const savingMember = ref(false)
 const memberForm = ref({
   role: 'staff' as 'desk' | 'staff',
   full_name: '',
-  email: '',
+  login_id: '',
   password: '',
   is_active: true,
 })
@@ -89,7 +89,7 @@ function openCreateMember() {
   memberForm.value = {
     role: 'staff',
     full_name: '',
-    email: '',
+    login_id: '',
     password: '',
     is_active: true,
   }
@@ -101,7 +101,7 @@ function openEditMember(m: UserProfile) {
   memberForm.value = {
     role: m.role === 'desk' ? 'desk' : 'staff',
     full_name: m.full_name,
-    email: m.email,
+    login_id: m.login_id || m.email.split('@')[0],
     password: '',
     is_active: m.is_active,
   }
@@ -109,8 +109,8 @@ function openEditMember(m: UserProfile) {
 }
 
 async function handleSaveMember() {
-  if (!memberForm.value.full_name.trim() || !memberForm.value.email.trim()) {
-    toast.warning('이름/직책과 이메일을 입력해주세요.')
+  if (!memberForm.value.full_name.trim() || !memberForm.value.login_id.trim()) {
+    toast.warning('이름/직책과 아이디를 입력해주세요.')
     return
   }
   if (!editingMember.value && memberForm.value.password.length < 6) {
@@ -124,7 +124,7 @@ async function handleSaveMember() {
       await auth.updateMember({
         id: editingMember.value.id,
         full_name: memberForm.value.full_name,
-        email: memberForm.value.email,
+        login_id: memberForm.value.login_id,
         role: editingMember.value.role === 'admin' ? 'admin' : memberForm.value.role,
         is_active: memberForm.value.is_active,
         new_password: memberForm.value.password || undefined,
@@ -133,7 +133,7 @@ async function handleSaveMember() {
     } else {
       await auth.createMember({
         full_name: memberForm.value.full_name,
-        email: memberForm.value.email,
+        login_id: memberForm.value.login_id,
         password: memberForm.value.password,
         role: memberForm.value.role,
       })
@@ -274,7 +274,7 @@ async function handleSaveSettings() {
         <div>
           <h2 class="text-base font-bold text-slate-900">병원 멤버 관리 (원무과 / 일반직원)</h2>
           <p class="mt-0.5 text-xs text-slate-500">
-            등록한 직원은 이메일(또는 아이디)과 비밀번호로 바로 로그인할 수 있습니다.
+            등록한 직원은 발급한 아이디와 비밀번호로 바로 로그인할 수 있습니다.
           </p>
         </div>
         <button
@@ -294,7 +294,7 @@ async function handleSaveSettings() {
             <tr class="border-b border-slate-200 bg-slate-50 font-bold text-slate-600">
               <th class="px-3 py-2.5">등급</th>
               <th class="px-3 py-2.5">이름 / 직책</th>
-              <th class="px-3 py-2.5">로그인 ID (이메일)</th>
+              <th class="px-3 py-2.5">아이디 (ID)</th>
               <th class="px-3 py-2.5 text-center">상태</th>
               <th class="px-3 py-2.5 text-right">관리</th>
             </tr>
@@ -324,7 +324,7 @@ async function handleSaveSettings() {
                 </span>
               </td>
               <td class="px-3 py-3 font-mono text-slate-600">
-                {{ m.login_id && m.login_id !== m.email ? `${m.login_id} (${m.email})` : m.email }}
+                {{ m.login_id || m.email.split('@')[0] }}
               </td>
               <td class="px-3 py-3 text-center">
                 <span
@@ -661,15 +661,15 @@ async function handleSaveSettings() {
             </div>
 
             <div>
-              <label class="mb-1 block font-semibold text-slate-700">이메일 *</label>
+              <label class="mb-1 block font-semibold text-slate-700">아이디 (ID) *</label>
               <input
-                v-model="memberForm.email"
-                type="email"
+                v-model="memberForm.login_id"
+                type="text"
                 required
                 autocomplete="off"
                 readonly
                 onfocus="this.removeAttribute('readonly')"
-                placeholder="staff@hospital.kr"
+                placeholder="예: bomdream_desk"
                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
               />
             </div>

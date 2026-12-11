@@ -18,7 +18,6 @@ const form = ref({
   logo_url: '',
   is_active: true,
   admin_login_id: '',
-  admin_email: '',
   admin_password: '',
   admin_name: '',
 })
@@ -45,7 +44,6 @@ function openCreateModal() {
     logo_url: '',
     is_active: true,
     admin_login_id: '',
-    admin_email: '',
     admin_password: '',
     admin_name: '',
   }
@@ -60,8 +58,7 @@ function openEditModal(h: Hospital) {
     slug: h.slug,
     logo_url: h.logo_url || '',
     is_active: h.is_active,
-    admin_login_id: admin?.login_id || '',
-    admin_email: admin?.email || '',
+    admin_login_id: admin?.login_id || admin?.email?.split('@')[0] || '',
     admin_password: '',
     admin_name: admin?.full_name || '',
   }
@@ -106,21 +103,20 @@ async function handleSubmit() {
         is_active: form.value.is_active,
         admin_id: existingAdmin?.id || null,
         admin_name: form.value.admin_name,
-        admin_email: form.value.admin_email,
+        admin_login_id: form.value.admin_login_id,
         admin_password: form.value.admin_password,
       })
       toast.success('병원 정보가 수정되었습니다.')
     } else {
-      if (!form.value.admin_email.trim() || !form.value.admin_password.trim()) {
-        toast.warning('병원 관리자 이메일(또는 아이디)과 비밀번호를 입력해주세요.')
+      if (!form.value.admin_login_id.trim() || !form.value.admin_password.trim()) {
+        toast.warning('병원 관리자 아이디와 비밀번호를 입력해주세요.')
         return
       }
       await auth.createHospitalWithAdmin({
         name: form.value.name,
         slug: form.value.slug,
         logo_url: form.value.logo_url,
-        admin_login_id: form.value.admin_login_id || form.value.admin_email,
-        admin_email: form.value.admin_email,
+        admin_login_id: form.value.admin_login_id,
         admin_password: form.value.admin_password,
         admin_name: form.value.admin_name,
       })
@@ -203,9 +199,9 @@ const originPreview = window.location.origin + import.meta.env.BASE_URL
                 담당자: <strong>{{ hospitalAdminMap.get(h.id)?.full_name }}</strong>
               </div>
               <div>
-                아이디/이메일:
-                <span class="font-mono">
-                  {{ hospitalAdminMap.get(h.id)?.login_id || hospitalAdminMap.get(h.id)?.email }}
+                아이디:
+                <span class="font-mono font-semibold text-slate-800">
+                  {{ hospitalAdminMap.get(h.id)?.login_id || hospitalAdminMap.get(h.id)?.email?.split('@')[0] }}
                 </span>
               </div>
             </template>
@@ -309,45 +305,34 @@ const originPreview = window.location.origin + import.meta.env.BASE_URL
 
             <div class="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <div class="font-bold text-slate-800">병원 관리자 계정</div>
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label class="mb-1 block font-semibold text-slate-700">담당자명 *</label>
+                  <label class="mb-1 block font-semibold text-slate-700">이름 (담당자명) *</label>
                   <input
                     v-model="form.admin_name"
                     type="text"
                     required
+                    autocomplete="off"
                     placeholder="예: 홍길동 센터장"
                     class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-purple-500"
                   />
                 </div>
-                <div v-if="!editingHospital">
-                  <label class="mb-1 block font-semibold text-slate-700">로그인 아이디</label>
+                <div>
+                  <label class="mb-1 block font-semibold text-slate-700">아이디 (ID) *</label>
                   <input
                     v-model="form.admin_login_id"
-                    type="text"
-                    autocomplete="off"
-                    readonly
-                    onfocus="this.removeAttribute('readonly')"
-                    placeholder="미입력 시 이메일 사용"
-                    class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-purple-500"
-                  />
-                </div>
-                <div>
-                  <label class="mb-1 block font-semibold text-slate-700">관리자 이메일주소 *</label>
-                  <input
-                    v-model="form.admin_email"
                     type="text"
                     required
                     autocomplete="off"
                     readonly
                     onfocus="this.removeAttribute('readonly')"
-                    placeholder="admin@hospital.kr"
+                    placeholder="예: bomdream"
                     class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-purple-500"
                   />
                 </div>
                 <div>
                   <label class="mb-1 block font-semibold text-slate-700">
-                    {{ editingHospital ? '비밀번호 변경 (변경 시만 입력)' : '비밀번호 *' }}
+                    {{ editingHospital ? '비밀번호 (변경 시)' : '비밀번호 *' }}
                   </label>
                   <input
                     v-model="form.admin_password"

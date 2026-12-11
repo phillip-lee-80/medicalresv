@@ -146,7 +146,7 @@ async function handleSubmit() {
 
         <form class="space-y-4" @submit.prevent="handleSubmit">
           <div>
-            <label class="mb-1.5 block text-xs font-semibold text-slate-700">아이디 (또는 이메일)</label>
+            <label class="mb-1.5 block text-xs font-semibold text-slate-700">아이디</label>
             <div class="relative">
               <User class="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
               <input
@@ -154,7 +154,7 @@ async function handleSubmit() {
                 type="text"
                 required
                 autocomplete="username"
-                placeholder="아이디 또는 이메일 입력"
+                placeholder="아이디 입력"
                 class="w-full rounded-xl border border-slate-300 py-2.5 pr-3 pl-9 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
               />
             </div>

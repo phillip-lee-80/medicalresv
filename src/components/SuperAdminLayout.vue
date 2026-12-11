@@ -62,7 +62,7 @@ async function handleLogout() {
         <div v-if="auth.user" class="flex items-center gap-2.5">
           <div class="hidden text-right sm:block">
             <div class="text-xs font-semibold text-slate-800">{{ auth.user.full_name }}</div>
-            <div class="text-[11px] text-slate-500">ID: {{ auth.user.login_id || auth.user.email }}</div>
+            <div class="text-[11px] text-slate-500">ID: {{ auth.user.login_id || auth.user.email.split('@')[0] }}</div>
           </div>
           <span
             class="rounded-full border px-2.5 py-0.5 text-xs font-semibold"
