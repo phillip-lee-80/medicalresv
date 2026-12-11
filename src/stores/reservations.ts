@@ -1,9 +1,10 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import {
+  DEFAULT_CONSUMABLE_ITEMS,
   DEFAULT_MAX_PER_SLOT,
   DEFAULT_REFERRER_PRESETS,
   DEFAULT_TREATMENT_PRESETS,
@@ -12,6 +13,8 @@ import { formatPhoneNumber } from '@/utils/dates'
 import type {
   ClinicSettings,
   ConfirmStatus,
+  ConsumableItemDef,
+  ConsumableRestock,
   DailyNotice,
   ParsedImportNotice,
   ParsedImportReservation,
@@ -19,6 +22,8 @@ import type {
   PatientGrade,
   Reservation,
   ReservationInput,
+  ReservationSettlement,
+  ReservationSettlementInput,
   TreatmentStatus,
 } from '@/types'
 
@@ -27,6 +32,7 @@ function defaultSettings(): ClinicSettings {
     max_per_slot: DEFAULT_MAX_PER_SLOT,
     treatment_presets: [...DEFAULT_TREATMENT_PRESETS],
     referrer_presets: [...DEFAULT_REFERRER_PRESETS],
+    consumable_items: DEFAULT_CONSUMABLE_ITEMS.map((item) => ({ ...item })),
   }
 }
 
@@ -43,10 +49,24 @@ export const useReservationStore = defineStore('reservations', () => {
   const reservations = ref<Reservation[]>([])
   const patients = ref<Patient[]>([])
   const notices = ref<DailyNotice[]>([])
+  const settlements = ref<ReservationSettlement[]>([])
+  const restocks = ref<ConsumableRestock[]>([])
   const settings = ref<ClinicSettings>(defaultSettings())
   const loading = ref(false)
   const loadedHospitalId = ref<string | null>(null)
   const realtimeConnected = ref(false)
+
+  const settlementMap = computed(() => {
+    const map = new Map<string, ReservationSettlement>()
+    for (const s of settlements.value) {
+      map.set(s.reservation_id, s)
+    }
+    return map
+  })
+
+  function getSettlement(reservationId: string): ReservationSettlement | undefined {
+    return settlementMap.value.get(reservationId)
+  }
 
   let realtimeChannel: RealtimeChannel | null = null
 
@@ -63,15 +83,18 @@ export const useReservationStore = defineStore('reservations', () => {
     reservations.value = []
     patients.value = []
     notices.value = []
+    settlements.value = []
+    restocks.value = []
     settings.value = defaultSettings()
     loadedHospitalId.value = null
   }
 
   function setupRealtime(hospitalId: string) {
     if (!supabase) return
+    const auth = useAuthStore()
     cleanupRealtime()
 
-    realtimeChannel = supabase
+    let ch = supabase
       .channel(`clinic-live-${hospitalId}`)
       .on(
         'postgres_changes',
@@ -90,6 +113,7 @@ export const useReservationStore = defineStore('reservations', () => {
           } else if (payload.eventType === 'DELETE') {
             const removed = payload.old as { id: string }
             reservations.value = reservations.value.filter((r) => r.id !== removed.id)
+            settlements.value = settlements.value.filter((s) => s.reservation_id !== removed.id)
           }
         },
       )
@@ -131,9 +155,53 @@ export const useReservationStore = defineStore('reservations', () => {
           }
         },
       )
-      .subscribe((status) => {
-        realtimeConnected.value = status === 'SUBSCRIBED'
-      })
+
+    if (auth.canAccessOperations) {
+      ch = ch
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'reservation_settlements', filter: `hospital_id=eq.${hospitalId}` },
+          (payload) => {
+            if (payload.eventType === 'INSERT') {
+              const incoming = payload.new as ReservationSettlement
+              const idx = settlements.value.findIndex((s) => s.id === incoming.id)
+              if (idx >= 0) settlements.value[idx] = incoming
+              else settlements.value.push(incoming)
+            } else if (payload.eventType === 'UPDATE') {
+              const updated = payload.new as ReservationSettlement
+              const idx = settlements.value.findIndex((s) => s.id === updated.id)
+              if (idx >= 0) settlements.value[idx] = updated
+              else settlements.value.push(updated)
+            } else if (payload.eventType === 'DELETE') {
+              const removed = payload.old as { id: string }
+              settlements.value = settlements.value.filter((s) => s.id !== removed.id)
+            }
+          },
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'consumable_restocks', filter: `hospital_id=eq.${hospitalId}` },
+          (payload) => {
+            if (payload.eventType === 'INSERT') {
+              const incoming = payload.new as ConsumableRestock
+              if (!restocks.value.some((r) => r.id === incoming.id)) {
+                restocks.value.push(incoming)
+              }
+            } else if (payload.eventType === 'UPDATE') {
+              const updated = payload.new as ConsumableRestock
+              const idx = restocks.value.findIndex((r) => r.id === updated.id)
+              if (idx >= 0) restocks.value[idx] = updated
+            } else if (payload.eventType === 'DELETE') {
+              const removed = payload.old as { id: string }
+              restocks.value = restocks.value.filter((r) => r.id !== removed.id)
+            }
+          },
+        )
+    }
+
+    realtimeChannel = ch.subscribe((status) => {
+      realtimeConnected.value = status === 'SUBSCRIBED'
+    })
   }
 
   async function fetchAll(force = false) {
@@ -182,10 +250,30 @@ export const useReservationStore = defineStore('reservations', () => {
             next.treatment_presets = row.value as string[]
           } else if (row.key === 'referrer_presets' && Array.isArray(row.value)) {
             next.referrer_presets = row.value as string[]
+          } else if (row.key === 'consumable_items' && Array.isArray(row.value) && row.value.length > 0) {
+            next.consumable_items = row.value as ConsumableItemDef[]
           }
         }
       }
       settings.value = next
+
+      // 일반직원(staff)은 결제금액·소모품 테이블 조회 자체를 하지 않음
+      if (auth.canAccessOperations) {
+        const [settleRes, restockRes] = await Promise.all([
+          supabase.from('reservation_settlements').select('*').eq('hospital_id', hospitalId),
+          supabase
+            .from('consumable_restocks')
+            .select('*')
+            .eq('hospital_id', hospitalId)
+            .order('restock_date', { ascending: true })
+            .order('created_at', { ascending: true }),
+        ])
+        settlements.value = (settleRes.data || []) as ReservationSettlement[]
+        restocks.value = (restockRes.data || []) as ConsumableRestock[]
+      } else {
+        settlements.value = []
+        restocks.value = []
+      }
 
       loadedHospitalId.value = hospitalId
       setupRealtime(hospitalId)
@@ -490,11 +578,121 @@ export const useReservationStore = defineStore('reservations', () => {
       { hospital_id: hospitalId, key: 'max_per_slot', value: next.max_per_slot },
       { hospital_id: hospitalId, key: 'treatment_presets', value: next.treatment_presets },
       { hospital_id: hospitalId, key: 'referrer_presets', value: next.referrer_presets },
+      { hospital_id: hospitalId, key: 'consumable_items', value: next.consumable_items },
     ]
     const { error } = await supabase
       .from('clinic_settings')
       .upsert(rows, { onConflict: 'hospital_id,key' })
     if (error) throw error
+  }
+
+  async function saveSettlement(
+    reservationId: string,
+    input: ReservationSettlementInput,
+  ): Promise<ReservationSettlement> {
+    const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
+    if (!auth.canAccessOperations) {
+      throw new Error('결제 및 소모품 등록은 원무과 또는 관리자만 가능합니다.')
+    }
+    if (!supabase || !hospitalId) throw new Error('병원 연결 정보를 찾을 수 없습니다.')
+
+    const cleanedConsumables: Record<string, number> = {}
+    for (const [k, v] of Object.entries(input.consumables || {})) {
+      const qty = Math.max(0, Math.round(Number(v) || 0))
+      if (qty > 0) cleanedConsumables[k] = qty
+    }
+
+    const payload = {
+      hospital_id: hospitalId,
+      reservation_id: reservationId,
+      counselor: (input.counselor || '').trim(),
+      session_info: (input.session_info || '').trim(),
+      stage_info: (input.stage_info || '').trim(),
+      iv_practitioner: (input.iv_practitioner || '').trim(),
+      amount: Math.max(0, Math.round(Number(input.amount) || 0)),
+      consumables: cleanedConsumables,
+      memo: (input.memo || '').trim(),
+      updated_by: auth.user?.id ?? null,
+    }
+
+    const { data, error } = await supabase
+      .from('reservation_settlements')
+      .upsert(payload, { onConflict: 'reservation_id' })
+      .select()
+      .single()
+
+    if (error) throw error
+    const saved = data as ReservationSettlement
+    const idx = settlements.value.findIndex((s) => s.reservation_id === reservationId)
+    if (idx >= 0) settlements.value[idx] = saved
+    else settlements.value.push(saved)
+    return saved
+  }
+
+  async function saveRestock(
+    payload: { restock_date: string; quantities: Record<string, number>; note: string },
+    editingId?: string,
+  ): Promise<ConsumableRestock> {
+    const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
+    if (!auth.canAccessOperations) {
+      throw new Error('소모품 재고 관리는 원무과 또는 관리자만 가능합니다.')
+    }
+    if (!supabase || !hospitalId) throw new Error('병원 연결 정보를 찾을 수 없습니다.')
+
+    const cleanedQty: Record<string, number> = {}
+    for (const [k, v] of Object.entries(payload.quantities || {})) {
+      const qty = Math.round(Number(v) || 0)
+      if (qty !== 0) cleanedQty[k] = qty
+    }
+
+    if (editingId) {
+      const { data, error } = await supabase
+        .from('consumable_restocks')
+        .update({
+          restock_date: payload.restock_date,
+          quantities: cleanedQty,
+          note: payload.note.trim(),
+        })
+        .eq('id', editingId)
+        .select()
+        .single()
+      if (error) throw error
+      const updated = data as ConsumableRestock
+      const idx = restocks.value.findIndex((r) => r.id === editingId)
+      if (idx >= 0) restocks.value[idx] = updated
+      return updated
+    } else {
+      const { data, error } = await supabase
+        .from('consumable_restocks')
+        .insert({
+          hospital_id: hospitalId,
+          restock_date: payload.restock_date,
+          quantities: cleanedQty,
+          note: payload.note.trim(),
+          created_by: auth.user?.id ?? null,
+        })
+        .select()
+        .single()
+      if (error) throw error
+      const created = data as ConsumableRestock
+      if (!restocks.value.some((r) => r.id === created.id)) {
+        restocks.value.push(created)
+      }
+      return created
+    }
+  }
+
+  async function deleteRestock(id: string) {
+    const auth = useAuthStore()
+    if (!auth.canAccessOperations) {
+      throw new Error('소모품 재고 관리는 원무과 또는 관리자만 가능합니다.')
+    }
+    if (!supabase) return
+    const { error } = await supabase.from('consumable_restocks').delete().eq('id', id)
+    if (error) throw error
+    restocks.value = restocks.value.filter((r) => r.id !== id)
   }
 
   async function importBatch(
@@ -641,6 +839,10 @@ export const useReservationStore = defineStore('reservations', () => {
     reservations,
     patients,
     notices,
+    settlements,
+    restocks,
+    settlementMap,
+    getSettlement,
     settings,
     loading,
     realtimeConnected,
@@ -656,6 +858,9 @@ export const useReservationStore = defineStore('reservations', () => {
     savePatient,
     deletePatient,
     updateSettings,
+    saveSettlement,
+    saveRestock,
+    deleteRestock,
     importBatch,
   }
 })

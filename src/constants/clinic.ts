@@ -1,4 +1,4 @@
-import type { HighlightType, PatientGrade, UserRole } from '@/types'
+import type { ConsumableItemDef, HighlightType, PatientGrade, UserRole } from '@/types'
 
 export const MORNING_SLOTS = ['09:30', '10:00', '10:30', '11:00', '11:30'] as const
 export const AFTERNOON_SLOTS = [
@@ -38,6 +38,18 @@ export const DEFAULT_REFERRER_PRESETS = [
   '실장님',
   '원무과',
   '지인소개',
+]
+
+export const DEFAULT_CONSUMABLE_ITEMS: ConsumableItemDef[] = [
+  { key: 'euphoton_kit', label: '유포톤KIT', stockLabel: '유포톤 KIT', group: '소모품 사용' },
+  { key: 'prp_kit', label: 'PRP KIT', stockLabel: 'PRP KIT', group: '소모품 사용' },
+  { key: 'skin_2cc', label: 'Skin 2cc', stockLabel: 'Skin 부스터(2cc)', group: '소모품 사용' },
+  { key: 'artisome', label: '아티좀', stockLabel: 'ArtiSome(2cc)', group: '소모품 사용' },
+  { key: 'secretome', label: '추출물', stockLabel: '시크리톰(12cc)', group: '소모품 사용' },
+  { key: 'corecell', label: '코어셀', stockLabel: 'CoreCell', group: '소모품 사용' },
+  { key: 'iv_fluid', label: '수액', stockLabel: '수액', group: '소모품 사용' },
+  { key: 'articell_ampoule', label: '앰플', stockLabel: '앰플(아티셀)', group: '아티셀' },
+  { key: 'articell_cream', label: '크림', stockLabel: '크림(아티셀)', group: '아티셀' },
 ]
 
 export const ROLE_META: Record<

@@ -29,6 +29,10 @@ export const useAuthStore = defineStore('auth', () => {
   const canImportData = computed(
     () => role.value === 'super_admin' || role.value === 'admin' || role.value === 'desk',
   )
+  // 결제금액 · 소모품 사용 및 재고 관리는 일반직원(staff) 접근 불가
+  const canAccessOperations = computed(
+    () => role.value === 'super_admin' || role.value === 'admin' || role.value === 'desk',
+  )
 
   const activeHospitalId = computed(() => currentHospital.value?.id ?? user.value?.hospital_id ?? null)
 
@@ -395,6 +399,7 @@ export const useAuthStore = defineStore('auth', () => {
     canManageNotices,
     canManageUsers,
     canImportData,
+    canAccessOperations,
     activeHospitalId,
     initialize,
     signIn,

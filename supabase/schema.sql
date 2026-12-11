@@ -144,6 +144,41 @@ create index if not exists idx_reservation_logs_hospital_created
 create index if not exists idx_reservation_logs_reservation_id
   on public.reservation_logs(reservation_id);
 
+-- 5-2. 시술 결제 · 운영 · 소모품 사용 테이블 (일반직원 열람/등록 차단, 예약과 1:1 연동)
+create table if not exists public.reservation_settlements (
+  id uuid primary key default gen_random_uuid(),
+  hospital_id uuid not null references public.hospitals(id) on delete cascade,
+  reservation_id uuid not null unique references public.reservations(id) on delete cascade,
+  counselor text default '', -- 상담자
+  session_info text default '', -- 회차
+  stage_info text default '', -- 단계
+  iv_practitioner text default '', -- IV시술자
+  amount bigint not null default 0, -- 시술 금액 (원)
+  consumables jsonb not null default '{}'::jsonb, -- 소모품 사용 수량 맵
+  memo text default '',
+  updated_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_settlements_hospital on public.reservation_settlements(hospital_id);
+create index if not exists idx_settlements_reservation on public.reservation_settlements(reservation_id);
+
+-- 5-3. 소모품 입고 / 기초재고 / 재고조정 테이블 (일반직원 열람/등록 차단)
+create table if not exists public.consumable_restocks (
+  id uuid primary key default gen_random_uuid(),
+  hospital_id uuid not null references public.hospitals(id) on delete cascade,
+  restock_date date not null,
+  quantities jsonb not null default '{}'::jsonb, -- 품목별 입고(+) 또는 조정(-) 수량
+  note text default '', -- 기타 비고 (예: 이월 기초재고, PRP 50개 입고 등)
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_restocks_hospital_date
+  on public.consumable_restocks(hospital_id, restock_date);
+
 -- 6. 병원별 공통 설정 테이블 (구버전 단일 키 테이블이 있으면 안전하게 마이그레이션)
 do $$
 begin
@@ -218,6 +253,14 @@ create trigger trg_reservations_updated_at before update on public.reservations
 
 drop trigger if exists trg_daily_notices_updated_at on public.daily_notices;
 create trigger trg_daily_notices_updated_at before update on public.daily_notices
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_settlements_updated_at on public.reservation_settlements;
+create trigger trg_settlements_updated_at before update on public.reservation_settlements
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_restocks_updated_at on public.consumable_restocks;
+create trigger trg_restocks_updated_at before update on public.consumable_restocks
   for each row execute function public.set_updated_at();
 
 -- 신규 auth.users 생성 시 profiles 자동 생성 (메타데이터 기반)
@@ -450,6 +493,93 @@ drop trigger if exists trg_reservations_audit_log on public.reservations;
 create trigger trg_reservations_audit_log
   after insert or update or delete on public.reservations
   for each row execute function public.log_reservation_changes();
+
+-- 결제금액 / 소모품 변경 시에도 관리자 감사 로그에 자동 기록
+create or replace function public.log_settlement_changes()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_actor_name text := '시스템';
+  v_actor_login text := '';
+  v_actor_role text := '';
+  v_res record;
+  v_changes jsonb := '{}'::jsonb;
+begin
+  if v_uid is not null then
+    select full_name, coalesce(login_id, email), role
+      into v_actor_name, v_actor_login, v_actor_role
+    from public.profiles
+    where id = v_uid;
+  end if;
+
+  select reservation_date, time_slot, patient_name
+    into v_res
+  from public.reservations
+  where id = coalesce(new.reservation_id, old.reservation_id);
+
+  if tg_op = 'INSERT' then
+    if new.amount = 0 and new.consumables = '{}'::jsonb and coalesce(new.counselor, '') = '' then
+      return null;
+    end if;
+    v_changes := jsonb_build_object(
+      'settlement_amount', jsonb_build_object('old', 0, 'new', new.amount),
+      'consumables', jsonb_build_object('old', '{}', 'new', new.consumables::text)
+    );
+  elsif tg_op = 'UPDATE' then
+    if new.amount is distinct from old.amount then
+      v_changes := v_changes || jsonb_build_object('settlement_amount', jsonb_build_object('old', old.amount, 'new', new.amount));
+    end if;
+    if new.consumables is distinct from old.consumables then
+      v_changes := v_changes || jsonb_build_object('consumables', jsonb_build_object('old', old.consumables::text, 'new', new.consumables::text));
+    end if;
+    if new.counselor is distinct from old.counselor then
+      v_changes := v_changes || jsonb_build_object('counselor', jsonb_build_object('old', old.counselor, 'new', new.counselor));
+    end if;
+    if v_changes = '{}'::jsonb then
+      return null;
+    end if;
+  else
+    return null;
+  end if;
+
+  insert into public.reservation_logs (
+    hospital_id,
+    reservation_id,
+    action,
+    actor_id,
+    actor_name,
+    actor_login_id,
+    actor_role,
+    reservation_date,
+    time_slot,
+    patient_name,
+    changes
+  ) values (
+    coalesce(new.hospital_id, old.hospital_id),
+    coalesce(new.reservation_id, old.reservation_id),
+    'update',
+    v_uid,
+    coalesce(v_actor_name, '알 수 없음'),
+    coalesce(v_actor_login, ''),
+    coalesce(v_actor_role, ''),
+    v_res.reservation_date,
+    coalesce(v_res.time_slot, ''),
+    coalesce(v_res.patient_name, ''),
+    v_changes
+  );
+
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_settlements_audit_log on public.reservation_settlements;
+create trigger trg_settlements_audit_log
+  after insert or update on public.reservation_settlements
+  for each row execute function public.log_settlement_changes();
 
 -- ============================================================================
 -- 내부 사용자 생성 / 로그인 ID 조회 / 비밀번호 변경 RPC 함수
@@ -1126,6 +1256,8 @@ grant select, insert, update, delete on public.reservations to authenticated;
 grant select, insert, update, delete on public.daily_notices to authenticated;
 grant select, insert, update, delete on public.clinic_settings to authenticated;
 grant select, delete on public.reservation_logs to authenticated;
+grant select, insert, update, delete on public.reservation_settlements to authenticated;
+grant select, insert, update, delete on public.consumable_restocks to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
 alter table public.hospitals enable row level security;
@@ -1135,6 +1267,8 @@ alter table public.reservations enable row level security;
 alter table public.daily_notices enable row level security;
 alter table public.clinic_settings enable row level security;
 alter table public.reservation_logs enable row level security;
+alter table public.reservation_settlements enable row level security;
+alter table public.consumable_restocks enable row level security;
 
 -- hospitals: 공개적으로 병원명/로고/슬러그 조회 가능 (URL 접속 시 병원 확인용), 관리는 super_admin만
 drop policy if exists "hospitals_select" on public.hospitals;
@@ -1279,6 +1413,30 @@ create policy "reservation_logs_delete" on public.reservation_logs
     or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
   );
 
+-- reservation_settlements: 일반직원(staff)은 열람 및 등록/수정 완전 차단! 원무과(desk), 병원관리자(admin), 최고관리자만 접근 가능
+drop policy if exists "settlements_access" on public.reservation_settlements;
+create policy "settlements_access" on public.reservation_settlements
+  for all using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() in ('admin', 'desk') and hospital_id = public.current_user_hospital_id())
+  )
+  with check (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() in ('admin', 'desk') and hospital_id = public.current_user_hospital_id())
+  );
+
+-- consumable_restocks: 일반직원(staff)은 열람 및 등록/수정 완전 차단! 원무과(desk), 병원관리자(admin), 최고관리자만 접근 가능
+drop policy if exists "restocks_access" on public.consumable_restocks;
+create policy "restocks_access" on public.consumable_restocks
+  for all using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() in ('admin', 'desk') and hospital_id = public.current_user_hospital_id())
+  )
+  with check (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() in ('admin', 'desk') and hospital_id = public.current_user_hospital_id())
+  );
+
 -- ============================================================================
 -- 초기 데이터 시드: 최고 관리자(locolona) + 1호 병원(봄드림 항노화센터 / bomdream)
 -- ============================================================================
@@ -1353,6 +1511,20 @@ begin
     where pubname = 'supabase_realtime' and tablename = 'patients'
   ) then
     alter publication supabase_realtime add table public.patients;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'reservation_settlements'
+  ) then
+    alter publication supabase_realtime add table public.reservation_settlements;
+  end if;
+
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'consumable_restocks'
+  ) then
+    alter publication supabase_realtime add table public.consumable_restocks;
   end if;
 end $$;
 

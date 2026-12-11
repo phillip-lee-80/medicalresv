@@ -9,6 +9,7 @@ import {
   LogOut,
   Wifi,
   ArrowLeft,
+  Coins,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useReservationStore } from '@/stores/reservations'
@@ -35,8 +36,11 @@ const navItems = computed(() => {
   const items = [
     { name: 'schedule', label: '방문예약 보드', to: base, icon: CalendarDays },
     { name: 'patients', label: '고객 이력', to: `${base}/patients`, icon: Users },
-    { name: 'import', label: '시트 가져오기/내보내기', to: `${base}/import`, icon: FileSpreadsheet },
   ]
+  if (auth.canAccessOperations) {
+    items.push({ name: 'operations', label: '운영 · 소모품', to: `${base}/operations`, icon: Coins })
+  }
+  items.push({ name: 'import', label: '시트 가져오기/내보내기', to: `${base}/import`, icon: FileSpreadsheet })
   if (auth.isAdmin) {
     items.push({ name: 'admin', label: '관리 설정', to: `${base}/admin`, icon: ShieldCheck })
   }

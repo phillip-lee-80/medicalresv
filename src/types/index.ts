@@ -139,6 +139,51 @@ export interface ClinicSettings {
   max_per_slot: number
   treatment_presets: string[]
   referrer_presets: string[]
+  consumable_items: ConsumableItemDef[]
+}
+
+export interface ConsumableItemDef {
+  key: string
+  label: string
+  stockLabel?: string
+  group: string
+}
+
+export interface ReservationSettlement {
+  id: string
+  hospital_id: string
+  reservation_id: string
+  counselor: string
+  session_info: string
+  stage_info: string
+  iv_practitioner: string
+  amount: number
+  consumables: Record<string, number>
+  memo: string
+  updated_by?: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export interface ReservationSettlementInput {
+  counselor: string
+  session_info: string
+  stage_info: string
+  iv_practitioner: string
+  amount: number
+  consumables: Record<string, number>
+  memo?: string
+}
+
+export interface ConsumableRestock {
+  id: string
+  hospital_id: string
+  restock_date: string // YYYY-MM-DD
+  quantities: Record<string, number>
+  note: string
+  created_by?: string | null
+  created_at?: string
+  updated_at?: string
 }
 
 export interface ParsedImportReservation {

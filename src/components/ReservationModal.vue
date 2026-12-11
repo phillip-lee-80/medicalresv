@@ -8,6 +8,9 @@ import {
   UserCheck,
   Sparkles,
   Megaphone,
+  Coins,
+  Plus,
+  Minus,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useReservationStore } from '@/stores/reservations'
@@ -26,6 +29,7 @@ import type {
   Patient,
   Reservation,
   ReservationInput,
+  ReservationSettlementInput,
   TreatmentStatus,
 } from '@/types'
 
@@ -69,6 +73,29 @@ const allowOverCapacity = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 
+const settlementForm = ref<ReservationSettlementInput>({
+  counselor: '',
+  session_info: '',
+  stage_info: '',
+  iv_practitioner: '',
+  amount: 0,
+  consumables: {},
+})
+
+function adjustConsumable(key: string, delta: number) {
+  const cur = Number(settlementForm.value.consumables[key] || 0)
+  const next = Math.max(0, cur + delta)
+  if (next === 0) {
+    delete settlementForm.value.consumables[key]
+  } else {
+    settlementForm.value.consumables[key] = next
+  }
+}
+
+const totalUsedConsumablesCount = computed(() =>
+  Object.values(settlementForm.value.consumables).reduce((sum, v) => sum + (Number(v) || 0), 0),
+)
+
 function resetForm() {
   allowOverCapacity.value = false
   showSuggestions.value = false
@@ -91,7 +118,24 @@ function resetForm() {
       confirm_status: r.confirm_status,
       treatment_status: r.treatment_status,
     }
+    const existingSettle = auth.canAccessOperations ? store.getSettlement(r.id) : undefined
+    settlementForm.value = {
+      counselor: existingSettle?.counselor ?? '',
+      session_info: existingSettle?.session_info ?? '',
+      stage_info: existingSettle?.stage_info ?? '',
+      iv_practitioner: existingSettle?.iv_practitioner ?? '',
+      amount: Number(existingSettle?.amount ?? 0),
+      consumables: existingSettle?.consumables ? { ...existingSettle.consumables } : {},
+    }
   } else {
+    settlementForm.value = {
+      counselor: '',
+      session_info: '',
+      stage_info: '',
+      iv_practitioner: '',
+      amount: 0,
+      consumables: {},
+    }
     const p = props.prefillPatient
     let highlight: HighlightType = 'none'
     if (p?.grade === 'royal' || p?.grade === 'gold') highlight = 'royal'
@@ -240,7 +284,24 @@ async function handleSubmit() {
 
   saving.value = true
   try {
-    await store.saveReservation(form.value, props.editingReservation?.id)
+    const savedRes = await store.saveReservation(form.value, props.editingReservation?.id)
+
+    if (auth.canAccessOperations) {
+      const hasExistingSettle = Boolean(store.getSettlement(savedRes.id))
+      const hasInput =
+        Number(settlementForm.value.amount) > 0 ||
+        Object.keys(settlementForm.value.consumables).length > 0 ||
+        Boolean(
+          settlementForm.value.counselor.trim() ||
+            settlementForm.value.session_info.trim() ||
+            settlementForm.value.stage_info.trim() ||
+            settlementForm.value.iv_practitioner.trim(),
+        )
+      if (hasExistingSettle || hasInput) {
+        await store.saveSettlement(savedRes.id, settlementForm.value)
+      }
+    }
+
     toast.success(props.editingReservation ? '예약이 수정되었습니다.' : '새 예약이 등록되었습니다.')
     emit('saved')
     emit('close')
@@ -681,6 +742,153 @@ const highlightKeys: HighlightType[] = ['none', 'royal', 'vip', 'staff']
                   >
                     {{ opt.label }}
                   </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. 결제금액 · 운영 · 소모품 사용 (원무과/관리자 전용 — 일반직원에게 완전 비노출) -->
+          <div
+            v-if="auth.canAccessOperations"
+            class="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-4"
+          >
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                <Coins class="h-4 w-4 text-indigo-600" />
+                <span>시술 금액 · 소모품 사용 (운영 대장 자동 연동)</span>
+              </div>
+              <span class="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-800">
+                일반직원 비공개
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-12">
+              <div class="col-span-2 sm:col-span-5">
+                <label class="mb-1 flex items-center justify-between text-xs font-semibold text-slate-700">
+                  <span>시술 금액 (원)</span>
+                  <span class="font-mono text-[11px] font-bold text-indigo-700">
+                    ₩{{ (Number(settlementForm.amount) || 0).toLocaleString() }}
+                  </span>
+                </label>
+                <input
+                  v-model.number="settlementForm.amount"
+                  type="number"
+                  min="0"
+                  step="1000"
+                  placeholder="선결제 차감 시 0"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                />
+                <div class="mt-1 flex flex-wrap gap-1">
+                  <button
+                    v-for="add in [
+                      { label: '+100만', val: 1000000 },
+                      { label: '+10만', val: 100000 },
+                      { label: '+5만', val: 50000 },
+                      { label: '+1만', val: 10000 },
+                    ]"
+                    :key="add.label"
+                    type="button"
+                    class="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50"
+                    @click="settlementForm.amount = (Number(settlementForm.amount) || 0) + add.val"
+                  >
+                    {{ add.label }}
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200"
+                    @click="settlementForm.amount = 0"
+                  >
+                    0원(선결제)
+                  </button>
+                </div>
+              </div>
+
+              <div class="sm:col-span-3">
+                <label class="mb-1 block text-xs font-semibold text-slate-700">상담자</label>
+                <input
+                  v-model="settlementForm.counselor"
+                  type="text"
+                  placeholder="예: 원장님, 센터장"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div class="sm:col-span-2">
+                <label class="mb-1 block text-xs font-semibold text-slate-700">회차 / 단계</label>
+                <div class="flex gap-1">
+                  <input
+                    v-model="settlementForm.session_info"
+                    type="text"
+                    placeholder="회차"
+                    class="w-1/2 rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    v-model="settlementForm.stage_info"
+                    type="text"
+                    placeholder="단계"
+                    class="w-1/2 rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+
+              <div class="col-span-2 sm:col-span-2">
+                <label class="mb-1 block text-xs font-semibold text-slate-700">IV시술자</label>
+                <input
+                  v-model="settlementForm.iv_practitioner"
+                  type="text"
+                  placeholder="담당자"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div class="mt-3.5">
+              <div class="mb-1.5 flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-700">사용 소모품 (재고 자동 차감)</span>
+                <span v-if="totalUsedConsumablesCount > 0" class="text-[11px] font-bold text-indigo-700">
+                  총 {{ totalUsedConsumablesCount }}개 선택됨
+                </span>
+              </div>
+
+              <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                <div
+                  v-for="item in store.settings.consumable_items"
+                  :key="item.key"
+                  class="flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs transition"
+                  :class="
+                    (settlementForm.consumables[item.key] || 0) > 0
+                      ? 'border-indigo-400 bg-white font-bold text-indigo-950 shadow-2xs'
+                      : 'border-slate-200 bg-white/70 text-slate-600'
+                  "
+                >
+                  <button
+                    type="button"
+                    class="flex-1 truncate text-left"
+                    @click="adjustConsumable(item.key, 1)"
+                  >
+                    <span v-if="item.group === '아티셀'" class="mr-1 text-[10px] text-rose-500">[아티셀]</span>
+                    {{ item.label }}
+                  </button>
+                  <div class="ml-1.5 flex items-center gap-1">
+                    <button
+                      type="button"
+                      class="rounded bg-slate-100 p-0.5 text-slate-600 hover:bg-slate-200 disabled:opacity-30"
+                      :disabled="!(settlementForm.consumables[item.key] > 0)"
+                      @click="adjustConsumable(item.key, -1)"
+                    >
+                      <Minus class="h-3 w-3" />
+                    </button>
+                    <span class="w-4 text-center font-mono text-xs">
+                      {{ settlementForm.consumables[item.key] || 0 }}
+                    </span>
+                    <button
+                      type="button"
+                      class="rounded bg-indigo-100 p-0.5 text-indigo-700 hover:bg-indigo-200"
+                      @click="adjustConsumable(item.key, 1)"
+                    >
+                      <Plus class="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

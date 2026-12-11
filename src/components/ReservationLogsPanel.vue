@@ -4,7 +4,7 @@ import { History, RefreshCw, Search, ArrowRight, Trash2 } from 'lucide-vue-next'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
-import { HIGHLIGHT_META, ROLE_META } from '@/constants/clinic'
+import { HIGHLIGHT_META, DEFAULT_CONSUMABLE_ITEMS, ROLE_META } from '@/constants/clinic'
 import type { ReservationLog, ReservationLogAction, UserRole } from '@/types'
 
 const props = defineProps<{
@@ -42,10 +42,33 @@ const FIELD_LABELS: Record<string, string> = {
   highlight_type: '행 색상 구분',
   confirm_status: '예약확정',
   treatment_status: '시술여부',
+  settlement_amount: '시술금액',
+  consumables: '소모품사용',
+  counselor: '상담자',
 }
+
+const CONSUMABLE_LABEL_MAP: Record<string, string> = Object.fromEntries(
+  DEFAULT_CONSUMABLE_ITEMS.map((item) => [item.key, item.label]),
+)
 
 function formatFieldValue(field: string, val: unknown): string {
   if (val === null || val === undefined || val === '') return '(비어있음)'
+  if (field === 'settlement_amount') {
+    const num = Number(val) || 0
+    return `${num.toLocaleString()}원`
+  }
+  if (field === 'consumables') {
+    try {
+      const obj = typeof val === 'string' ? JSON.parse(val) : val
+      if (!obj || typeof obj !== 'object') return '(없음)'
+      const parts = Object.entries(obj as Record<string, number>)
+        .filter(([, q]) => Number(q) > 0)
+        .map(([k, q]) => `${CONSUMABLE_LABEL_MAP[k] || k} ${q}`)
+      return parts.length > 0 ? parts.join(', ') : '(없음)'
+    } catch {
+      return String(val)
+    }
+  }
   if (field === 'is_prepaid') return val ? '선결제' : '일반'
   if (field === 'confirm_status') {
     if (val === 'confirmed') return '확정(V)'

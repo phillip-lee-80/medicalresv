@@ -5,6 +5,7 @@ import SuperAdminLayout from '@/components/SuperAdminLayout.vue'
 import LoginView from '@/views/LoginView.vue'
 import ScheduleView from '@/views/ScheduleView.vue'
 import PatientsView from '@/views/PatientsView.vue'
+import OperationsView from '@/views/OperationsView.vue'
 import ImportExportView from '@/views/ImportExportView.vue'
 import AdminView from '@/views/AdminView.vue'
 import SuperDashboardView from '@/views/super/SuperDashboardView.vue'
@@ -75,6 +76,12 @@ const router = createRouter({
           component: PatientsView,
         },
         {
+          path: 'operations',
+          name: 'operations',
+          component: OperationsView,
+          meta: { operationsOnly: true },
+        },
+        {
           path: 'import',
           name: 'import',
           component: ImportExportView,
@@ -132,6 +139,11 @@ router.beforeEach(async (to) => {
       return auth.currentHospital?.slug ? `/${auth.currentHospital.slug}` : '/login'
     }
     return true
+  }
+
+  // 결제금액·소모품 화면은 일반직원(staff) URL 직접 접근도 완전 차단
+  if (to.meta.operationsOnly && !auth.canAccessOperations) {
+    return slug ? `/${slug}` : '/'
   }
 
   // 병원별 경로 접근 시 슬러그 확인 및 권한 격리

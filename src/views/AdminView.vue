@@ -17,7 +17,7 @@ import { useReservationStore } from '@/stores/reservations'
 import { useToastStore } from '@/stores/toast'
 import { ROLE_META } from '@/constants/clinic'
 import ReservationLogsPanel from '@/components/ReservationLogsPanel.vue'
-import type { UserProfile } from '@/types'
+import type { ConsumableItemDef, UserProfile } from '@/types'
 
 const auth = useAuthStore()
 const store = useReservationStore()
@@ -49,8 +49,10 @@ const savingAccount = ref(false)
 const maxPerSlot = ref(store.settings.max_per_slot)
 const treatmentPresets = ref<string[]>([...store.settings.treatment_presets])
 const referrerPresets = ref<string[]>([...store.settings.referrer_presets])
+const consumableItems = ref<ConsumableItemDef[]>(store.settings.consumable_items.map((i) => ({ ...i })))
 const newTreatment = ref('')
 const newReferrer = ref('')
+const newConsumableLabel = ref('')
 const savingSettings = ref(false)
 
 watch(
@@ -70,6 +72,7 @@ watch(
     maxPerSlot.value = s.max_per_slot
     treatmentPresets.value = [...s.treatment_presets]
     referrerPresets.value = [...s.referrer_presets]
+    consumableItems.value = s.consumable_items.map((i) => ({ ...i }))
   },
   { deep: true },
 )
@@ -192,6 +195,20 @@ function addReferrerPreset() {
   newReferrer.value = ''
 }
 
+function addConsumableItem() {
+  const val = newConsumableLabel.value.trim()
+  if (!val) return
+  if (consumableItems.value.some((i) => i.label === val)) return
+  const key = `custom_${Date.now().toString(36)}`
+  consumableItems.value.push({
+    key,
+    label: val,
+    stockLabel: val,
+    group: '소모품 사용',
+  })
+  newConsumableLabel.value = ''
+}
+
 async function handleSaveSettings() {
   savingSettings.value = true
   try {
@@ -199,8 +216,9 @@ async function handleSaveSettings() {
       max_per_slot: Math.max(1, Math.min(10, Number(maxPerSlot.value) || 2)),
       treatment_presets: treatmentPresets.value,
       referrer_presets: referrerPresets.value,
+      consumable_items: consumableItems.value,
     })
-    toast.success('센터 예약 프리셋이 저장되었습니다.')
+    toast.success('센터 예약 및 소모품 프리셋이 저장되었습니다.')
   } catch (e) {
     toast.error(e instanceof Error ? e.message : '설정 저장에 실패했습니다.')
   } finally {
@@ -551,6 +569,44 @@ async function handleSaveSettings() {
               </button>
             </div>
           </div>
+
+          <div>
+            <label class="mb-1.5 block font-semibold text-slate-700">관리 소모품 품목 (운영·재고 대장 연동)</label>
+            <div class="flex flex-wrap gap-1.5">
+              <span
+                v-for="(item, idx) in consumableItems"
+                :key="item.key"
+                class="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/60 px-2.5 py-1 font-medium text-indigo-900"
+              >
+                <span v-if="item.group === '아티셀'" class="text-[10px] text-rose-600">[아티셀]</span>
+                {{ item.label }}
+                <button
+                  type="button"
+                  class="text-indigo-400 hover:text-rose-600"
+                  @click="consumableItems.splice(idx, 1)"
+                >
+                  <X class="h-3 w-3" />
+                </button>
+              </span>
+            </div>
+            <div class="mt-2 flex max-w-sm gap-2">
+              <input
+                v-model="newConsumableLabel"
+                type="text"
+                placeholder="새 소모품명 추가..."
+                class="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 outline-none focus:border-emerald-500"
+                @keyup.enter.prevent="addConsumableItem"
+              />
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                @click="addConsumableItem"
+              >
+                <Plus class="h-3.5 w-3.5" />
+                추가
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -576,6 +632,12 @@ async function handleSaveSettings() {
               <tr class="bg-sky-50/40">
                 <td class="px-3 py-2 font-bold">예약확정(V) · 시술여부(V) · 취소 체크</td>
                 <td class="px-3 py-2 text-center text-slate-400">읽기 전용</td>
+                <td class="px-3 py-2 text-center font-bold text-sky-700">가능</td>
+                <td class="px-3 py-2 text-center font-bold text-emerald-700">가능</td>
+              </tr>
+              <tr class="bg-indigo-50/40">
+                <td class="px-3 py-2 font-bold">시술 결제 금액 · 소모품 사용 및 재고 관리</td>
+                <td class="px-3 py-2 text-center font-semibold text-rose-500">비공개 (열람·등록 불가)</td>
                 <td class="px-3 py-2 text-center font-bold text-sky-700">가능</td>
                 <td class="px-3 py-2 text-center font-bold text-emerald-700">가능</td>
               </tr>
