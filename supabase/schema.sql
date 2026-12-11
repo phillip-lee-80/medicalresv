@@ -713,6 +713,16 @@ grant execute on function public.super_admin_monthly_stats(text) to authenticate
 -- Row Level Security (RLS) 정책 (병원별 데이터 엄격 격리)
 -- ============================================================================
 
+grant usage on schema public to anon, authenticated;
+grant select on public.hospitals to anon, authenticated;
+grant select, insert, update, delete on public.hospitals to authenticated;
+grant select, insert, update, delete on public.profiles to authenticated;
+grant select, insert, update, delete on public.patients to authenticated;
+grant select, insert, update, delete on public.reservations to authenticated;
+grant select, insert, update, delete on public.daily_notices to authenticated;
+grant select, insert, update, delete on public.clinic_settings to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
 alter table public.hospitals enable row level security;
 alter table public.profiles enable row level security;
 alter table public.patients enable row level security;
