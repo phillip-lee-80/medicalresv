@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 function loadEnvFallback() {
@@ -54,6 +55,20 @@ async function fetchActiveHospitals(url, key) {
   }
 }
 
+function versionOgImage(distDir, siteOrigin) {
+  const ogSrcPath = join(distDir, 'og-image.png')
+  if (!existsSync(ogSrcPath)) {
+    console.warn('[og-gen] dist/og-image.png not found, keeping default OG image URL.')
+    return null
+  }
+  const hash = createHash('sha256').update(readFileSync(ogSrcPath)).digest('hex').slice(0, 8)
+  const versionedFilename = `og-image-${hash}.png`
+  copyFileSync(ogSrcPath, join(distDir, versionedFilename))
+  const versionedUrl = `${siteOrigin}/${versionedFilename}`
+  console.log(`[og-gen] Versioned OG image: ${versionedFilename}`)
+  return versionedUrl
+}
+
 async function main() {
   const distDir = join(process.cwd(), 'dist')
   const baseHtmlPath = join(distDir, 'index.html')
@@ -62,15 +77,28 @@ async function main() {
     return
   }
 
+  const siteOrigin = 'https://phillip-lee-80.github.io/medicalresv'
+  let template = readFileSync(baseHtmlPath, 'utf-8')
+  const versionedOgUrl = versionOgImage(distDir, siteOrigin)
+  if (versionedOgUrl) {
+    template = template
+      .replace(
+        /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:image" content="${versionedOgUrl}" />`,
+      )
+      .replace(
+        /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="twitter:image" content="${versionedOgUrl}" />`,
+      )
+    writeFileSync(baseHtmlPath, template, 'utf-8')
+  }
+
   const { url, key } = loadEnvFallback()
   const hospitals = await fetchActiveHospitals(url, key)
   if (hospitals.length === 0) {
     console.log('[og-gen] No hospitals fetched; keeping default OG tags only.')
     return
   }
-
-  const template = readFileSync(baseHtmlPath, 'utf-8')
-  const siteOrigin = 'https://phillip-lee-80.github.io/medicalresv'
 
   for (const h of hospitals) {
     const slug = String(h.slug || '').trim().toLowerCase()
