@@ -109,7 +109,7 @@ async function handleTestDeploy() {
         최고 관리자 설정 (ID / PW 관리)
       </h1>
       <p class="mt-1 text-xs text-slate-500">
-        영셀 병원 예약 관리 시스템 최고 관리자의 로그인 아이디와 비밀번호를 관리합니다.
+        슈퍼셀 병원 예약 관리 시스템 최고 관리자의 로그인 아이디와 비밀번호를 관리합니다.
       </p>
 
       <form autocomplete="off" class="mt-5 space-y-4 text-xs" @submit.prevent="handleSave">

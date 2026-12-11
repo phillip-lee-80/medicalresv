@@ -26,7 +26,7 @@ const hospitalSlug = computed(
   () => (route.params.hospitalSlug as string) || auth.currentHospital?.slug || '',
 )
 
-const hospitalName = computed(() => auth.currentHospital?.name || '영셀 병원')
+const hospitalName = computed(() => auth.currentHospital?.name || '슈퍼셀 병원')
 const hospitalLogoUrl = computed(() => auth.currentHospital?.logo_url || '')
 const hospitalInitial = computed(() => hospitalName.value.trim().charAt(0) || '병')
 
@@ -57,7 +57,7 @@ watch(
   (hospital) => {
     if (hospital) {
       updateDocumentMeta({
-        title: `${hospital.name} | 영셀 병원 예약 관리 시스템`,
+        title: `${hospital.name} | 슈퍼셀 병원 예약 관리 시스템`,
         ogTitle: `${hospital.name} - 방문예약 관리`,
         description: `${hospital.name} 방문예약 보드 · 원무과 확정/시술 체크 · 고객 이력 관리`,
         appTitle: hospital.name,
@@ -111,7 +111,7 @@ async function handleLogout() {
             </div>
             <div class="leading-tight">
               <div class="text-sm font-bold tracking-tight text-slate-900">{{ hospitalName }}</div>
-              <div class="text-[11px] font-medium text-slate-500">영셀 병원 예약 관리 시스템</div>
+              <div class="text-[11px] font-medium text-slate-500">슈퍼셀 병원 예약 관리 시스템</div>
             </div>
           </RouterLink>
 

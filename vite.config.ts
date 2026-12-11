@@ -16,8 +16,8 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'og-image.png'],
         manifest: {
-          name: '영셀 병원 예약 관리 시스템',
-          short_name: '영셀 예약',
+          name: '슈퍼셀 병원 예약 관리 시스템',
+          short_name: '슈퍼셀 예약',
           description: '병원별 통합 방문예약 보드 · 원무과 확정/시술 체크 · 고객 이력 · 실시간 동기화',
           theme_color: '#059669',
           background_color: '#f8fafc',

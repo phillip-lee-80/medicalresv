@@ -33,10 +33,10 @@ async function handleLogout() {
             <div
               class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-purple-600 to-indigo-700 text-sm font-bold text-white shadow-xs"
             >
-              영
+              슈
             </div>
             <div class="leading-tight">
-              <div class="text-sm font-bold tracking-tight text-slate-900">영셀 병원 예약 관리 시스템</div>
+              <div class="text-sm font-bold tracking-tight text-slate-900">슈퍼셀 병원 예약 관리 시스템</div>
               <div class="text-[11px] font-medium text-purple-600">통합 시스템 관리자 포털</div>
             </div>
           </RouterLink>

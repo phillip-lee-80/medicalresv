@@ -38,7 +38,7 @@ async function loadTargetHospital() {
     } else {
       targetHospital.value = found
       updateDocumentMeta({
-        title: `${found.name} | 영셀 병원 예약 관리 시스템`,
+        title: `${found.name} | 슈퍼셀 병원 예약 관리 시스템`,
         ogTitle: `${found.name} - 방문예약 관리`,
         description: `${found.name} 방문예약 보드 · 원무과 확정/시술 체크 · 고객 이력 관리`,
         appTitle: found.name,
@@ -54,15 +54,15 @@ watch(hospitalSlug, () => {
 }, { immediate: true })
 
 const brandTitle = computed(() =>
-  targetHospital.value ? targetHospital.value.name : '영셀 병원 예약 관리 시스템',
+  targetHospital.value ? targetHospital.value.name : '슈퍼셀 병원 예약 관리 시스템',
 )
 
 const brandSubtitle = computed(() =>
-  targetHospital.value ? '영셀 병원 예약 관리 시스템' : '병원별 통합 방문예약 관리 플랫폼',
+  targetHospital.value ? '슈퍼셀 병원 예약 관리 시스템' : '병원별 통합 방문예약 관리 플랫폼',
 )
 
 const brandInitial = computed(() =>
-  targetHospital.value ? targetHospital.value.name.trim().charAt(0) : '영',
+  targetHospital.value ? targetHospital.value.name.trim().charAt(0) : '슈',
 )
 
 async function handleSubmit() {

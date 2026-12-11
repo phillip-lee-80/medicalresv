@@ -106,7 +106,7 @@ async function main() {
     if (!slug || !name) continue
 
     const safeName = escapeHtml(name)
-    const fullTitle = `${safeName} | 영셀 병원 예약 관리 시스템`
+    const fullTitle = `${safeName} | 슈퍼셀 병원 예약 관리 시스템`
     const ogTitle = `${safeName} - 방문예약 관리`
     const ogDesc = `${safeName} 방문예약 보드 · 원무과 확정/시술 체크 · 고객 이력 관리`
     const hospitalUrl = `${siteOrigin}/${slug}/`
