@@ -975,7 +975,7 @@ grant select, insert, update, delete on public.patients to authenticated;
 grant select, insert, update, delete on public.reservations to authenticated;
 grant select, insert, update, delete on public.daily_notices to authenticated;
 grant select, insert, update, delete on public.clinic_settings to authenticated;
-grant select on public.reservation_logs to authenticated;
+grant select, delete on public.reservation_logs to authenticated;
 grant usage, select on all sequences in schema public to authenticated;
 
 alter table public.hospitals enable row level security;
@@ -1114,10 +1114,17 @@ create policy "settings_manage" on public.clinic_settings
     or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
   );
 
--- reservation_logs: 병원 관리자(소속 병원) 및 최고 관리자(전체)만 열람 가능
+-- reservation_logs: 병원 관리자(소속 병원) 및 최고 관리자(전체)만 열람 및 개별 삭제 가능
 drop policy if exists "reservation_logs_select" on public.reservation_logs;
 create policy "reservation_logs_select" on public.reservation_logs
   for select using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
+  );
+
+drop policy if exists "reservation_logs_delete" on public.reservation_logs;
+create policy "reservation_logs_delete" on public.reservation_logs
+  for delete using (
     public.current_user_role() = 'super_admin'
     or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
   );

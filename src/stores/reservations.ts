@@ -468,6 +468,17 @@ export const useReservationStore = defineStore('reservations', () => {
     }
   }
 
+  async function deletePatient(id: string) {
+    const auth = useAuthStore()
+    if (!auth.isAdmin) {
+      throw new Error('고객 삭제는 관리자만 가능합니다.')
+    }
+    if (!supabase) return
+    const { error } = await supabase.from('patients').delete().eq('id', id)
+    if (error) throw error
+    patients.value = patients.value.filter((p) => p.id !== id)
+  }
+
   async function updateSettings(next: ClinicSettings) {
     const auth = useAuthStore()
     const hospitalId = auth.activeHospitalId
@@ -643,6 +654,7 @@ export const useReservationStore = defineStore('reservations', () => {
     saveNotice,
     deleteNotice,
     savePatient,
+    deletePatient,
     updateSettings,
     importBatch,
   }

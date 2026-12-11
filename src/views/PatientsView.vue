@@ -9,7 +9,9 @@ import {
   CheckCircle2,
   XCircle,
   Save,
+  Trash2,
 } from 'lucide-vue-next'
+import { useAuthStore } from '@/stores/auth'
 import { useReservationStore } from '@/stores/reservations'
 import { useToastStore } from '@/stores/toast'
 import { PATIENT_GRADE_META } from '@/constants/clinic'
@@ -17,6 +19,7 @@ import { formatPhoneNumber, getKoreanWeekday, getTodayISO } from '@/utils/dates'
 import ReservationModal from '@/components/ReservationModal.vue'
 import type { Gender, Patient, PatientGrade } from '@/types'
 
+const auth = useAuthStore()
 const store = useReservationStore()
 const toast = useToastStore()
 
@@ -169,6 +172,21 @@ async function handleCreatePatient() {
     toast.error(e instanceof Error ? e.message : '고객 등록에 실패했습니다.')
   } finally {
     savingPatient.value = false
+  }
+}
+
+async function handleDeletePatient(patient: Patient) {
+  if (!window.confirm(`"${patient.name}" 고객을 고객 목록에서 삭제하시겠습니까?\n(기존 방문예약 기록은 유지됩니다.)`)) {
+    return
+  }
+  try {
+    await store.deletePatient(patient.id)
+    if (selectedPatientId.value === patient.id) {
+      selectedPatientId.value = null
+    }
+    toast.success(`"${patient.name}" 고객이 삭제되었습니다.`)
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '고객 삭제에 실패했습니다.')
   }
 }
 </script>
@@ -402,7 +420,17 @@ async function handleCreatePatient() {
             </div>
           </div>
 
-          <div class="mt-3 flex justify-end">
+          <div class="mt-3 flex items-center justify-between">
+            <button
+              v-if="auth.isAdmin"
+              type="button"
+              class="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+              @click="handleDeletePatient(selectedPatient)"
+            >
+              <Trash2 class="h-3.5 w-3.5" />
+              고객 삭제
+            </button>
+            <span v-else />
             <button
               type="button"
               :disabled="savingPatient"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { History, RefreshCw, Search, ArrowRight } from 'lucide-vue-next'
+import { History, RefreshCw, Search, ArrowRight, Trash2 } from 'lucide-vue-next'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
@@ -145,6 +145,21 @@ function roleBadgeClass(role: string): string {
   if (role in ROLE_META) return ROLE_META[role as UserRole].badgeClass
   return 'bg-slate-100 text-slate-600 border-slate-200'
 }
+
+async function handleDeleteLog(log: ReservationLog) {
+  if (!supabase) return
+  if (!window.confirm(`${log.patient_name || ''} (${formatTimestamp(log.created_at)}) 로그를 삭제하시겠습니까?`)) {
+    return
+  }
+  try {
+    const { error } = await supabase.from('reservation_logs').delete().eq('id', log.id)
+    if (error) throw error
+    logs.value = logs.value.filter((item) => item.id !== log.id)
+    toast.success('변경 히스토리 로그가 삭제되었습니다.')
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '로그 삭제에 실패했습니다.')
+  }
+}
 </script>
 
 <template>
@@ -231,11 +246,12 @@ function roleBadgeClass(role: string): string {
             <th class="w-24 px-3 py-2.5 text-center">액션</th>
             <th class="w-44 px-3 py-2.5">대상 예약</th>
             <th class="px-3 py-2.5">변경 상세 내역</th>
+            <th class="w-16 px-2 py-2.5 text-center">관리</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
           <tr v-if="filteredLogs.length === 0">
-            <td :colspan="showHospitalColumn ? 6 : 5" class="py-12 text-center text-slate-400">
+            <td :colspan="showHospitalColumn ? 7 : 6" class="py-12 text-center text-slate-400">
               기록된 예약 변경 히스토리가 없습니다.
             </td>
           </tr>
@@ -306,6 +322,16 @@ function roleBadgeClass(role: string): string {
                   </template>
                 </div>
               </div>
+            </td>
+            <td class="px-2 py-3 text-center">
+              <button
+                type="button"
+                title="로그 삭제"
+                class="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                @click="handleDeleteLog(log)"
+              >
+                <Trash2 class="h-3.5 w-3.5" />
+              </button>
             </td>
           </tr>
         </tbody>
