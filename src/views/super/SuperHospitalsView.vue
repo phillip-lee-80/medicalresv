@@ -254,7 +254,7 @@ const originPreview = window.location.origin + import.meta.env.BASE_URL
             </button>
           </div>
 
-          <form class="flex-1 space-y-4 overflow-y-auto p-5 text-xs" @submit.prevent="handleSubmit">
+          <form autocomplete="off" class="flex-1 space-y-4 overflow-y-auto p-5 text-xs" @submit.prevent="handleSubmit">
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label class="mb-1 block font-semibold text-slate-700">병원명 *</label>
@@ -325,6 +325,9 @@ const originPreview = window.location.origin + import.meta.env.BASE_URL
                   <input
                     v-model="form.admin_login_id"
                     type="text"
+                    autocomplete="off"
+                    readonly
+                    onfocus="this.removeAttribute('readonly')"
                     placeholder="미입력 시 이메일 사용"
                     class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-purple-500"
                   />
@@ -335,6 +338,9 @@ const originPreview = window.location.origin + import.meta.env.BASE_URL
                     v-model="form.admin_email"
                     type="text"
                     required
+                    autocomplete="off"
+                    readonly
+                    onfocus="this.removeAttribute('readonly')"
                     placeholder="admin@hospital.kr"
                     class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-purple-500"
                   />
@@ -348,6 +354,9 @@ const originPreview = window.location.origin + import.meta.env.BASE_URL
                     type="password"
                     :required="!editingHospital"
                     minlength="6"
+                    autocomplete="new-password"
+                    readonly
+                    onfocus="this.removeAttribute('readonly')"
                     placeholder="6자 이상 입력"
                     class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-purple-500"
                   />

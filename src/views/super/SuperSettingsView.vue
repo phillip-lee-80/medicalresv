@@ -112,13 +112,16 @@ async function handleTestDeploy() {
         영셀 병원 예약 관리 시스템 최고 관리자의 로그인 아이디와 비밀번호를 관리합니다.
       </p>
 
-      <form class="mt-5 space-y-4 text-xs" @submit.prevent="handleSave">
+      <form autocomplete="off" class="mt-5 space-y-4 text-xs" @submit.prevent="handleSave">
         <div>
           <label class="mb-1 block font-semibold text-slate-700">관리자 아이디 (ID)</label>
           <input
             v-model="loginId"
             type="text"
             required
+            autocomplete="off"
+            readonly
+            onfocus="this.removeAttribute('readonly')"
             class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-purple-500"
           />
         </div>
@@ -129,6 +132,7 @@ async function handleTestDeploy() {
             v-model="fullName"
             type="text"
             required
+            autocomplete="off"
             class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-purple-500"
           />
         </div>
@@ -139,6 +143,9 @@ async function handleTestDeploy() {
             v-model="newPassword"
             type="password"
             minlength="6"
+            autocomplete="new-password"
+            readonly
+            onfocus="this.removeAttribute('readonly')"
             placeholder="변경하지 않으려면 비워두세요"
             class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-purple-500"
           />
@@ -149,6 +156,9 @@ async function handleTestDeploy() {
           <input
             v-model="confirmPassword"
             type="password"
+            autocomplete="new-password"
+            readonly
+            onfocus="this.removeAttribute('readonly')"
             placeholder="새 비밀번호 다시 입력"
             class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-purple-500"
           />
@@ -198,10 +208,13 @@ async function handleTestDeploy() {
           (저장된 토큰은 서버 비공개 테이블에만 보관되며 브라우저로 다시 조회되지 않습니다.)
         </div>
 
-        <form class="flex gap-2" @submit.prevent="handleSaveDeployToken">
+        <form autocomplete="off" class="flex gap-2" @submit.prevent="handleSaveDeployToken">
           <input
             v-model="deployTokenInput"
             type="password"
+            autocomplete="new-password"
+            readonly
+            onfocus="this.removeAttribute('readonly')"
             :placeholder="hasDeployToken ? '새 토큰으로 교체 (비우고 저장 시 해제)' : 'github_pat_... 토큰 입력'"
             class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
           />

@@ -294,7 +294,7 @@ async function handleSaveSettings() {
             <tr class="border-b border-slate-200 bg-slate-50 font-bold text-slate-600">
               <th class="px-3 py-2.5">등급</th>
               <th class="px-3 py-2.5">이름 / 직책</th>
-              <th class="px-3 py-2.5">이메일 (로그인 ID)</th>
+              <th class="px-3 py-2.5">로그인 ID (이메일)</th>
               <th class="px-3 py-2.5 text-center">상태</th>
               <th class="px-3 py-2.5 text-right">관리</th>
             </tr>
@@ -369,13 +369,16 @@ async function handleSaveSettings() {
         현재 로그인된 병원 관리자 계정의 로그인 아이디, 이름, 비밀번호를 변경합니다.
       </p>
 
-      <form class="mt-5 space-y-4 text-xs" @submit.prevent="handleSaveMyAccount">
+      <form autocomplete="off" class="mt-5 space-y-4 text-xs" @submit.prevent="handleSaveMyAccount">
         <div>
           <label class="mb-1 block font-semibold text-slate-700">관리자 아이디 (ID)</label>
           <input
             v-model="myLoginId"
             type="text"
             required
+            autocomplete="off"
+            readonly
+            onfocus="this.removeAttribute('readonly')"
             class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-500"
           />
         </div>
@@ -386,6 +389,7 @@ async function handleSaveSettings() {
             v-model="myFullName"
             type="text"
             required
+            autocomplete="off"
             class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-500"
           />
         </div>
@@ -396,6 +400,9 @@ async function handleSaveSettings() {
             v-model="myNewPassword"
             type="password"
             minlength="6"
+            autocomplete="new-password"
+            readonly
+            onfocus="this.removeAttribute('readonly')"
             placeholder="변경하지 않으려면 비워두세요"
             class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-500"
           />
@@ -406,6 +413,9 @@ async function handleSaveSettings() {
           <input
             v-model="myConfirmPassword"
             type="password"
+            autocomplete="new-password"
+            readonly
+            onfocus="this.removeAttribute('readonly')"
             placeholder="새 비밀번호 다시 입력"
             class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-500"
           />
@@ -608,7 +618,7 @@ async function handleSaveSettings() {
             </button>
           </div>
 
-          <form class="space-y-3.5 p-5 text-xs" @submit.prevent="handleSaveMember">
+          <form autocomplete="off" class="space-y-3.5 p-5 text-xs" @submit.prevent="handleSaveMember">
             <div>
               <label class="mb-1 block font-semibold text-slate-700">등급 *</label>
               <div class="grid grid-cols-2 gap-2">
@@ -656,6 +666,9 @@ async function handleSaveSettings() {
                 v-model="memberForm.email"
                 type="email"
                 required
+                autocomplete="off"
+                readonly
+                onfocus="this.removeAttribute('readonly')"
                 placeholder="staff@hospital.kr"
                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
               />
@@ -670,6 +683,9 @@ async function handleSaveSettings() {
                 type="password"
                 :required="!editingMember"
                 minlength="6"
+                autocomplete="new-password"
+                readonly
+                onfocus="this.removeAttribute('readonly')"
                 placeholder="6자 이상 입력"
                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500"
               />
