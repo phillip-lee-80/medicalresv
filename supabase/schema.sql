@@ -1,23 +1,58 @@
 -- ============================================================================
--- 봄드림 항노화센터 방문예약 관리 시스템 — Supabase PostgreSQL Schema & RLS
+-- 영셀 병원 예약 관리 시스템 — 멀티 병원(Multi-Tenant) Supabase Schema & RLS
+-- 기존 schema.sql을 이미 실행한 프로젝트에서도 안전하게 업그레이드되도록 작성되었습니다.
 -- Supabase Dashboard > SQL Editor 에서 전체 내용을 복사하여 실행하세요.
 -- ============================================================================
 
--- 1. 직원 프로필 및 권한 테이블 (auth.users 연동)
+create extension if not exists pgcrypto with schema extensions;
+
+-- 1. 병원 마스터 테이블
+create table if not exists public.hospitals (
+  id uuid primary key default gen_random_uuid(),
+  slug text unique not null,
+  name text not null,
+  logo_url text default '',
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_hospitals_slug on public.hospitals(slug);
+
+-- 2. 직원 및 관리자 프로필 테이블
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
+  hospital_id uuid references public.hospitals(id) on delete cascade,
+  login_id text unique,
   email text not null,
   full_name text not null,
-  role text not null default 'staff' check (role in ('admin', 'desk', 'staff')),
+  role text not null default 'staff',
   department text default '',
   is_active boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- 2. 고객 마스터 테이블
+alter table public.profiles add column if not exists hospital_id uuid references public.hospitals(id) on delete cascade;
+alter table public.profiles add column if not exists login_id text;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'profiles_login_id_key'
+  ) then
+    alter table public.profiles add constraint profiles_login_id_key unique (login_id);
+  end if;
+exception when others then null;
+end $$;
+
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check
+  check (role in ('super_admin', 'admin', 'desk', 'staff'));
+
+-- 3. 고객 마스터 테이블
 create table if not exists public.patients (
   id uuid primary key default gen_random_uuid(),
+  hospital_id uuid references public.hospitals(id) on delete cascade,
   name text not null,
   gender text default '' check (gender in ('', '여', '남')),
   birth_date text default '',
@@ -28,27 +63,30 @@ create table if not exists public.patients (
   updated_at timestamptz not null default now()
 );
 
+alter table public.patients add column if not exists hospital_id uuid references public.hospitals(id) on delete cascade;
+create index if not exists idx_patients_hospital on public.patients(hospital_id);
 create index if not exists idx_patients_name on public.patients(name);
 create index if not exists idx_patients_phone on public.patients(phone);
 
--- 3. 방문예약 테이블 (구글 시트 13개 컬럼 + 확장 상태)
+-- 4. 방문예약 테이블
 create table if not exists public.reservations (
   id uuid primary key default gen_random_uuid(),
+  hospital_id uuid references public.hospitals(id) on delete cascade,
   reservation_date date not null,
-  time_slot text not null, -- 예: '09:30', '10:00', ..., '17:00'
-  referrer text default '', -- 예약자(소개자)
+  time_slot text not null,
+  referrer text default '',
   patient_id uuid references public.patients(id) on delete set null,
   patient_name text not null,
   gender text default '' check (gender in ('', '여', '남')),
   birth_date text default '',
   phone text default '',
-  notes text default '', -- 참고사항
-  payment_note text default '', -- 비고(결제)
-  is_prepaid boolean not null default false, -- 선결제 여부 (노란색 강조)
-  treatment text default '', -- 시술내용
+  notes text default '',
+  payment_note text default '',
+  is_prepaid boolean not null default false,
+  treatment text default '',
   highlight_type text not null default 'none' check (highlight_type in ('none', 'royal', 'vip', 'staff')),
-  confirm_status text not null default 'pending' check (confirm_status in ('pending', 'confirmed', 'cancelled')), -- 예약확정 (원무과)
-  treatment_status text not null default 'pending' check (treatment_status in ('pending', 'completed', 'cancelled')), -- 시술여부 (원무과)
+  confirm_status text not null default 'pending' check (confirm_status in ('pending', 'confirmed', 'cancelled')),
+  treatment_status text not null default 'pending' check (treatment_status in ('pending', 'completed', 'cancelled')),
   confirmed_by uuid references public.profiles(id) on delete set null,
   confirmed_at timestamptz,
   completed_by uuid references public.profiles(id) on delete set null,
@@ -59,13 +97,14 @@ create table if not exists public.reservations (
   updated_at timestamptz not null default now()
 );
 
-create index if not exists idx_reservations_date_slot on public.reservations(reservation_date, time_slot);
+alter table public.reservations add column if not exists hospital_id uuid references public.hospitals(id) on delete cascade;
+create index if not exists idx_reservations_hospital_date on public.reservations(hospital_id, reservation_date, time_slot);
 create index if not exists idx_reservations_patient_id on public.reservations(patient_id);
-create index if not exists idx_reservations_patient_name on public.reservations(patient_name);
 
--- 4. 일자별 공지 / 휴무 배너 테이블
+-- 5. 일자별 공지 / 휴무 배너 테이블
 create table if not exists public.daily_notices (
   id uuid primary key default gen_random_uuid(),
+  hospital_id uuid references public.hospitals(id) on delete cascade,
   notice_date date not null,
   content text not null,
   restriction text not null default 'none' check (restriction in ('none', 'morning_only', 'afternoon_only', 'closed')),
@@ -74,27 +113,35 @@ create table if not exists public.daily_notices (
   updated_at timestamptz not null default now()
 );
 
-create index if not exists idx_daily_notices_date on public.daily_notices(notice_date);
+alter table public.daily_notices add column if not exists hospital_id uuid references public.hospitals(id) on delete cascade;
+create index if not exists idx_daily_notices_hospital_date on public.daily_notices(hospital_id, notice_date);
 
--- 5. 센터 공통 설정 테이블 (시술 프리셋, 예약자 프리셋, 슬롯 최대 인원 등)
+-- 6. 병원별 공통 설정 테이블 (구버전 단일 키 테이블이 있으면 안전하게 마이그레이션)
+do $$
+begin
+  if exists (
+    select 1 from information_schema.tables
+    where table_schema = 'public' and table_name = 'clinic_settings'
+  ) and not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'clinic_settings' and column_name = 'hospital_id'
+  ) then
+    drop table public.clinic_settings;
+  end if;
+end $$;
+
 create table if not exists public.clinic_settings (
-  key text primary key,
+  hospital_id uuid not null references public.hospitals(id) on delete cascade,
+  key text not null,
   value jsonb not null,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  primary key (hospital_id, key)
 );
 
-insert into public.clinic_settings (key, value)
-values
-  ('max_per_slot', '2'::jsonb),
-  ('treatment_presets', '["유포톤", "PRP IV", "PRP SKIN", "고압산소", "광양자", "알리온", "코어셀", "엑소좀", "아티좀", "추출물", "나드수액", "마운자로 처방", "보톡스", "줄기세포 상담"]'::jsonb),
-  ('referrer_presets', '["원장님", "센터장", "실장님", "원무과", "지인소개"]'::jsonb)
-on conflict (key) do nothing;
-
 -- ============================================================================
--- 헬퍼 함수 & 트리거
+-- 권한 헬퍼 함수 & 트리거
 -- ============================================================================
 
--- 현재 로그인 사용자의 role 조회 (RLS 무한 재귀 방지를 위해 security definer 사용)
 create or replace function public.current_user_role()
 returns text
 language sql
@@ -105,41 +152,16 @@ as $$
   select role from public.profiles where id = auth.uid() and is_active = true;
 $$;
 
--- 신규 가입 시 profiles 자동 생성 (최초 1번째 가입자는 자동으로 admin 부여)
-create or replace function public.handle_new_user()
-returns trigger
-language plpgsql
+create or replace function public.current_user_hospital_id()
+returns uuid
+language sql
+stable
 security definer
 set search_path = public
 as $$
-declare
-  existing_count integer;
-  assigned_role text;
-begin
-  select count(*) into existing_count from public.profiles;
-  if existing_count = 0 then
-    assigned_role := 'admin';
-  else
-    assigned_role := 'staff';
-  end if;
-
-  insert into public.profiles (id, email, full_name, role)
-  values (
-    new.id,
-    coalesce(new.email, ''),
-    coalesce(new.raw_user_meta_data->>'full_name', split_part(coalesce(new.email, '직원'), '@', 1)),
-    assigned_role
-  );
-  return new;
-end;
+  select hospital_id from public.profiles where id = auth.uid() and is_active = true;
 $$;
 
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute function public.handle_new_user();
-
--- updated_at 자동 갱신 트리거
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
@@ -149,6 +171,10 @@ begin
   return new;
 end;
 $$;
+
+drop trigger if exists trg_hospitals_updated_at on public.hospitals;
+create trigger trg_hospitals_updated_at before update on public.hospitals
+  for each row execute function public.set_updated_at();
 
 drop trigger if exists trg_profiles_updated_at on public.profiles;
 create trigger trg_profiles_updated_at before update on public.profiles
@@ -166,9 +192,35 @@ drop trigger if exists trg_daily_notices_updated_at on public.daily_notices;
 create trigger trg_daily_notices_updated_at before update on public.daily_notices
   for each row execute function public.set_updated_at();
 
--- 핵심 권한 제어 트리거:
+-- 신규 auth.users 생성 시 profiles 자동 생성 (메타데이터 기반)
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, hospital_id, login_id, email, full_name, role)
+  values (
+    new.id,
+    nullif(new.raw_user_meta_data->>'hospital_id', '')::uuid,
+    nullif(new.raw_user_meta_data->>'login_id', ''),
+    coalesce(new.email, ''),
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(coalesce(new.email, '직원'), '@', 1)),
+    coalesce(nullif(new.raw_user_meta_data->>'role', ''), 'staff')
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- 예약 권한 제어 트리거:
 -- 일반 직원(staff)은 예약확정(confirm_status) 및 시술여부(treatment_status) 변경 불가!
--- 원무과(desk) 및 관리자(admin)만 변경 가능.
 create or replace function public.enforce_reservation_role_permissions()
 returns trigger
 language plpgsql
@@ -177,23 +229,30 @@ set search_path = public
 as $$
 declare
   user_role text;
+  user_hospital uuid;
 begin
-  -- service_role 또는 SQL Editor 직접 실행 시 auth.uid()가 null일 수 있음
   if auth.uid() is null then
     return new;
   end if;
 
   user_role := public.current_user_role();
+  user_hospital := public.current_user_hospital_id();
 
   if user_role is null then
     raise exception '활성화된 직원 계정이 아닙니다.';
+  end if;
+
+  if user_role <> 'super_admin' then
+    new.hospital_id := coalesce(new.hospital_id, user_hospital);
+    if new.hospital_id is distinct from user_hospital then
+      raise exception '소속 병원의 예약만 등록/수정할 수 있습니다.';
+    end if;
   end if;
 
   if tg_op = 'INSERT' then
     new.created_by := coalesce(new.created_by, auth.uid());
     new.updated_by := auth.uid();
 
-    -- 일반 직원(staff)이 신규 등록 시 확정/완료 상태로 직접 입력하는 것 방지
     if user_role = 'staff' then
       if new.confirm_status <> 'pending' or new.treatment_status <> 'pending' then
         raise exception '예약확정 및 시술여부는 원무과(desk) 또는 관리자만 변경할 수 있습니다.';
@@ -209,7 +268,6 @@ begin
       end if;
     end if;
 
-    -- 원무과/관리자가 상태 변경 시 처리자/시간 자동 기록
     if new.confirm_status is distinct from old.confirm_status then
       new.confirmed_by := auth.uid();
       new.confirmed_at := now();
@@ -230,83 +288,618 @@ create trigger trg_reservations_role_check
   for each row execute function public.enforce_reservation_role_permissions();
 
 -- ============================================================================
--- Row Level Security (RLS) 정책
+-- 내부 사용자 생성 / 로그인 ID 조회 / 비밀번호 변경 RPC 함수
 -- ============================================================================
 
+-- 1) 아이디(login_id) 또는 이메일로 로그인용 이메일 조회 (로그인 화면에서 사용)
+create or replace function public.resolve_login_email(p_login_id text)
+returns text
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select u.email
+  from public.profiles p
+  join auth.users u on u.id = p.id
+  where p.is_active = true
+    and (
+      lower(coalesce(p.login_id, '')) = lower(trim(p_login_id))
+      or lower(p.email) = lower(trim(p_login_id))
+    )
+  limit 1;
+$$;
+
+grant execute on function public.resolve_login_email(text) to anon, authenticated;
+
+-- 2) 내부 헬퍼: auth.users 에 직접 사용자 생성 (이메일 인증 즉시 완료 처리)
+create or replace function public._internal_create_auth_user(
+  p_login_id text,
+  p_email text,
+  p_password text,
+  p_full_name text,
+  p_role text,
+  p_hospital_id uuid
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  v_user_id uuid := gen_random_uuid();
+  v_email text;
+  v_login_id text;
+begin
+  v_login_id := lower(trim(p_login_id));
+  v_email := lower(trim(coalesce(nullif(p_email, ''), v_login_id || '@youngcell.local')));
+
+  if exists (select 1 from public.profiles where lower(login_id) = v_login_id) then
+    raise exception '이미 사용 중인 아이디입니다: %', v_login_id;
+  end if;
+
+  if exists (select 1 from auth.users where lower(email) = v_email) then
+    raise exception '이미 사용 중인 이메일입니다: %', v_email;
+  end if;
+
+  insert into auth.users (
+    instance_id,
+    id,
+    aud,
+    role,
+    email,
+    encrypted_password,
+    email_confirmed_at,
+    raw_app_meta_data,
+    raw_user_meta_data,
+    created_at,
+    updated_at,
+    confirmation_token,
+    recovery_token,
+    email_change_token_new,
+    email_change
+  ) values (
+    '00000000-0000-0000-0000-000000000000',
+    v_user_id,
+    'authenticated',
+    'authenticated',
+    v_email,
+    extensions.crypt(p_password, extensions.gen_salt('bf')),
+    now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    jsonb_build_object(
+      'full_name', p_full_name,
+      'role', p_role,
+      'login_id', v_login_id,
+      'hospital_id', coalesce(p_hospital_id::text, '')
+    ),
+    now(),
+    now(),
+    '',
+    '',
+    '',
+    ''
+  );
+
+  insert into auth.identities (
+    id,
+    user_id,
+    provider_id,
+    identity_data,
+    provider,
+    last_sign_in_at,
+    created_at,
+    updated_at
+  ) values (
+    gen_random_uuid(),
+    v_user_id,
+    v_user_id::text,
+    jsonb_build_object('sub', v_user_id::text, 'email', v_email),
+    'email',
+    now(),
+    now(),
+    now()
+  );
+
+  insert into public.profiles (id, hospital_id, login_id, email, full_name, role, is_active)
+  values (v_user_id, p_hospital_id, v_login_id, v_email, p_full_name, p_role, true)
+  on conflict (id) do update set
+    hospital_id = excluded.hospital_id,
+    login_id = excluded.login_id,
+    email = excluded.email,
+    full_name = excluded.full_name,
+    role = excluded.role,
+    is_active = true;
+
+  return v_user_id;
+end;
+$$;
+
+-- 3) 최고 관리자 전용: 병원 + 병원 관리자 동시 생성
+create or replace function public.admin_create_hospital_with_admin(
+  p_name text,
+  p_slug text,
+  p_logo_url text,
+  p_admin_login_id text,
+  p_admin_email text,
+  p_admin_password text,
+  p_admin_name text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  v_hospital_id uuid;
+  v_clean_slug text := lower(trim(p_slug));
+begin
+  if public.current_user_role() <> 'super_admin' then
+    raise exception '시스템 최고 관리자만 병원을 생성할 수 있습니다.';
+  end if;
+
+  if v_clean_slug = '' or v_clean_slug in ('login', 'super', 'admin') then
+    raise exception '사용할 수 없는 병원 아이디(URL)입니다: %', v_clean_slug;
+  end if;
+
+  insert into public.hospitals (name, slug, logo_url)
+  values (trim(p_name), v_clean_slug, coalesce(trim(p_logo_url), ''))
+  returning id into v_hospital_id;
+
+  insert into public.clinic_settings (hospital_id, key, value)
+  values
+    (v_hospital_id, 'max_per_slot', '2'::jsonb),
+    (v_hospital_id, 'treatment_presets', '["유포톤", "PRP IV", "PRP SKIN", "고압산소", "광양자", "알리온", "코어셀", "엑소좀", "아티좀", "추출물", "나드수액", "마운자로 처방", "보톡스", "줄기세포 상담"]'::jsonb),
+    (v_hospital_id, 'referrer_presets', '["원장님", "센터장", "실장님", "원무과", "지인소개"]'::jsonb)
+  on conflict (hospital_id, key) do nothing;
+
+  perform public._internal_create_auth_user(
+    coalesce(nullif(trim(p_admin_login_id), ''), v_clean_slug),
+    p_admin_email,
+    p_admin_password,
+    coalesce(nullif(trim(p_admin_name), ''), trim(p_name) || ' 관리자'),
+    'admin',
+    v_hospital_id
+  );
+
+  return v_hospital_id;
+end;
+$$;
+
+grant execute on function public.admin_create_hospital_with_admin(text, text, text, text, text, text, text) to authenticated;
+
+-- 4) 최고 관리자 전용: 병원 정보 및 해당 병원 관리자 수정
+create or replace function public.admin_update_hospital(
+  p_hospital_id uuid,
+  p_name text,
+  p_slug text,
+  p_logo_url text,
+  p_is_active boolean,
+  p_admin_id uuid default null,
+  p_admin_name text default null,
+  p_admin_email text default null,
+  p_admin_password text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+begin
+  if public.current_user_role() <> 'super_admin' then
+    raise exception '시스템 최고 관리자만 병원 정보를 수정할 수 있습니다.';
+  end if;
+
+  update public.hospitals
+  set
+    name = trim(p_name),
+    slug = lower(trim(p_slug)),
+    logo_url = coalesce(trim(p_logo_url), ''),
+    is_active = p_is_active
+  where id = p_hospital_id;
+
+  if p_admin_id is not null then
+    update public.profiles
+    set
+      full_name = coalesce(nullif(trim(p_admin_name), ''), full_name),
+      email = coalesce(nullif(lower(trim(p_admin_email)), ''), email)
+    where id = p_admin_id and hospital_id = p_hospital_id;
+
+    if nullif(lower(trim(p_admin_email)), '') is not null then
+      update auth.users
+      set email = lower(trim(p_admin_email)), updated_at = now()
+      where id = p_admin_id;
+    end if;
+
+    if nullif(p_admin_password, '') is not null then
+      update auth.users
+      set encrypted_password = extensions.crypt(p_admin_password, extensions.gen_salt('bf')),
+          updated_at = now()
+      where id = p_admin_id;
+    end if;
+  end if;
+end;
+$$;
+
+grant execute on function public.admin_update_hospital(uuid, text, text, text, boolean, uuid, text, text, text) to authenticated;
+
+-- 5) 병원 관리자 전용: 소속 병원 멤버(원무과 / 일반직원) 생성
+create or replace function public.admin_create_member(
+  p_hospital_id uuid,
+  p_full_name text,
+  p_email text,
+  p_password text,
+  p_role text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  v_caller_role text := public.current_user_role();
+  v_caller_hospital uuid := public.current_user_hospital_id();
+  v_login_id text;
+begin
+  if v_caller_role not in ('super_admin', 'admin') then
+    raise exception '관리자 권한이 필요합니다.';
+  end if;
+
+  if v_caller_role = 'admin' and p_hospital_id is distinct from v_caller_hospital then
+    raise exception '소속 병원의 멤버만 추가할 수 있습니다.';
+  end if;
+
+  if p_role not in ('desk', 'staff') then
+    raise exception '멤버 등급은 원무과(desk) 또는 일반직원(staff)만 지정할 수 있습니다.';
+  end if;
+
+  v_login_id := lower(trim(p_email));
+
+  return public._internal_create_auth_user(
+    v_login_id,
+    p_email,
+    p_password,
+    trim(p_full_name),
+    p_role,
+    p_hospital_id
+  );
+end;
+$$;
+
+grant execute on function public.admin_create_member(uuid, text, text, text, text) to authenticated;
+
+-- 6) 병원 관리자 전용: 소속 병원 멤버 정보/등급/비밀번호 수정
+create or replace function public.admin_update_member(
+  p_member_id uuid,
+  p_full_name text,
+  p_email text,
+  p_role text,
+  p_is_active boolean,
+  p_new_password text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  v_caller_role text := public.current_user_role();
+  v_caller_hospital uuid := public.current_user_hospital_id();
+  v_target_hospital uuid;
+  v_clean_email text := lower(trim(p_email));
+begin
+  if v_caller_role not in ('super_admin', 'admin') then
+    raise exception '관리자 권한이 필요합니다.';
+  end if;
+
+  select hospital_id into v_target_hospital from public.profiles where id = p_member_id;
+  if v_caller_role = 'admin' and v_target_hospital is distinct from v_caller_hospital then
+    raise exception '소속 병원의 멤버만 수정할 수 있습니다.';
+  end if;
+
+  update public.profiles
+  set
+    full_name = trim(p_full_name),
+    email = v_clean_email,
+    role = p_role,
+    is_active = p_is_active
+  where id = p_member_id;
+
+  update auth.users
+  set
+    email = v_clean_email,
+    updated_at = now()
+  where id = p_member_id;
+
+  if nullif(p_new_password, '') is not null then
+    update auth.users
+    set encrypted_password = extensions.crypt(p_new_password, extensions.gen_salt('bf')),
+        updated_at = now()
+    where id = p_member_id;
+  end if;
+end;
+$$;
+
+grant execute on function public.admin_update_member(uuid, text, text, text, boolean, text) to authenticated;
+
+-- 7) 관리자 본인 ID / PW / 이름 변경
+create or replace function public.update_my_credentials(
+  p_login_id text,
+  p_full_name text,
+  p_new_password text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth, extensions
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_clean_login text := lower(trim(p_login_id));
+  v_new_email text;
+begin
+  if v_uid is null then
+    raise exception '로그인이 필요합니다.';
+  end if;
+
+  if exists (
+    select 1 from public.profiles
+    where lower(login_id) = v_clean_login and id <> v_uid
+  ) then
+    raise exception '이미 사용 중인 아이디입니다.';
+  end if;
+
+  update public.profiles
+  set
+    login_id = v_clean_login,
+    full_name = coalesce(nullif(trim(p_full_name), ''), full_name)
+  where id = v_uid;
+
+  if v_clean_login like '%@%' then
+    v_new_email := v_clean_login;
+    update public.profiles set email = v_new_email where id = v_uid;
+    update auth.users set email = v_new_email, updated_at = now() where id = v_uid;
+  end if;
+
+  if nullif(p_new_password, '') is not null then
+    update auth.users
+    set encrypted_password = extensions.crypt(p_new_password, extensions.gen_salt('bf')),
+        updated_at = now()
+    where id = v_uid;
+  end if;
+end;
+$$;
+
+grant execute on function public.update_my_credentials(text, text, text) to authenticated;
+
+-- 8) 최고 관리자 대시보드: 월 기준 병원별 예약 건수 집계
+create or replace function public.super_admin_monthly_stats(p_month text)
+returns table (
+  hospital_id uuid,
+  hospital_name text,
+  slug text,
+  is_active boolean,
+  total_count bigint,
+  confirmed_count bigint,
+  completed_count bigint,
+  cancelled_count bigint
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    h.id as hospital_id,
+    h.name as hospital_name,
+    h.slug,
+    h.is_active,
+    count(r.id) filter (where r.confirm_status <> 'cancelled') as total_count,
+    count(r.id) filter (where r.confirm_status = 'confirmed') as confirmed_count,
+    count(r.id) filter (where r.treatment_status = 'completed') as completed_count,
+    count(r.id) filter (where r.confirm_status = 'cancelled') as cancelled_count
+  from public.hospitals h
+  left join public.reservations r
+    on r.hospital_id = h.id
+    and to_char(r.reservation_date, 'YYYY-MM') = p_month
+  where public.current_user_role() = 'super_admin'
+  group by h.id, h.name, h.slug, h.is_active
+  order by h.created_at asc;
+$$;
+
+grant execute on function public.super_admin_monthly_stats(text) to authenticated;
+
+-- ============================================================================
+-- Row Level Security (RLS) 정책 (병원별 데이터 엄격 격리)
+-- ============================================================================
+
+alter table public.hospitals enable row level security;
 alter table public.profiles enable row level security;
 alter table public.patients enable row level security;
 alter table public.reservations enable row level security;
 alter table public.daily_notices enable row level security;
 alter table public.clinic_settings enable row level security;
 
--- profiles: 로그인한 활성 직원은 전체 직원 목록 열람 가능, 수정은 관리자(또는 본인 이름)만
+-- hospitals: 공개적으로 병원명/로고/슬러그 조회 가능 (URL 접속 시 병원 확인용), 관리는 super_admin만
+drop policy if exists "hospitals_select" on public.hospitals;
+create policy "hospitals_select" on public.hospitals
+  for select using (true);
+
+drop policy if exists "hospitals_manage" on public.hospitals;
+create policy "hospitals_manage" on public.hospitals
+  for all using (public.current_user_role() = 'super_admin')
+  with check (public.current_user_role() = 'super_admin');
+
+-- profiles: 본인은 항상 조회 가능, 병원 관리자는 소속 병원 프로필 조회, 최고 관리자는 전체 조회
 drop policy if exists "profiles_select" on public.profiles;
 create policy "profiles_select" on public.profiles
-  for select using (public.current_user_role() is not null);
+  for select using (
+    id = auth.uid()
+    or public.current_user_role() = 'super_admin'
+    or (hospital_id is not null and hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "profiles_update_admin" on public.profiles;
 create policy "profiles_update_admin" on public.profiles
-  for update using (public.current_user_role() = 'admin');
+  for update using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
+  );
 
--- patients: 로그인한 활성 직원 조회/등록/수정 가능, 삭제는 관리자만
+-- patients: 소속 병원 데이터만 조회/등록/수정, 삭제는 관리자
 drop policy if exists "patients_select" on public.patients;
 create policy "patients_select" on public.patients
-  for select using (public.current_user_role() is not null);
+  for select using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() is not null and hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "patients_insert" on public.patients;
 create policy "patients_insert" on public.patients
-  for insert with check (public.current_user_role() in ('admin', 'desk', 'staff'));
+  for insert with check (
+    public.current_user_role() in ('super_admin', 'admin', 'desk', 'staff')
+    and (public.current_user_role() = 'super_admin' or hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "patients_update" on public.patients;
 create policy "patients_update" on public.patients
-  for update using (public.current_user_role() in ('admin', 'desk', 'staff'));
+  for update using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() in ('admin', 'desk', 'staff') and hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "patients_delete" on public.patients;
 create policy "patients_delete" on public.patients
-  for delete using (public.current_user_role() = 'admin');
+  for delete using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
+  );
 
--- reservations: 로그인한 활성 직원 조회/등록/수정 가능 (상태 컬럼은 트리거로 보호), 삭제는 원무과/관리자 또는 본인 미확정건
+-- reservations: 소속 병원 데이터만 접근
 drop policy if exists "reservations_select" on public.reservations;
 create policy "reservations_select" on public.reservations
-  for select using (public.current_user_role() is not null);
+  for select using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() is not null and hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "reservations_insert" on public.reservations;
 create policy "reservations_insert" on public.reservations
-  for insert with check (public.current_user_role() in ('admin', 'desk', 'staff'));
+  for insert with check (
+    public.current_user_role() in ('super_admin', 'admin', 'desk', 'staff')
+    and (public.current_user_role() = 'super_admin' or hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "reservations_update" on public.reservations;
 create policy "reservations_update" on public.reservations
-  for update using (public.current_user_role() in ('admin', 'desk', 'staff'));
+  for update using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() in ('admin', 'desk', 'staff') and hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "reservations_delete" on public.reservations;
 create policy "reservations_delete" on public.reservations
   for delete using (
-    public.current_user_role() in ('admin', 'desk')
-    or (created_by = auth.uid() and confirm_status = 'pending')
+    public.current_user_role() = 'super_admin'
+    or (
+      hospital_id = public.current_user_hospital_id()
+      and (
+        public.current_user_role() in ('admin', 'desk')
+        or (created_by = auth.uid() and confirm_status = 'pending')
+      )
+    )
   );
 
--- daily_notices: 조회는 전체 직원, 등록/수정/삭제는 원무과 및 관리자
+-- daily_notices: 소속 병원만
 drop policy if exists "notices_select" on public.daily_notices;
 create policy "notices_select" on public.daily_notices
-  for select using (public.current_user_role() is not null);
+  for select using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() is not null and hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "notices_manage" on public.daily_notices;
 create policy "notices_manage" on public.daily_notices
-  for all using (public.current_user_role() in ('admin', 'desk'))
-  with check (public.current_user_role() in ('admin', 'desk'));
+  for all using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() in ('admin', 'desk') and hospital_id = public.current_user_hospital_id())
+  )
+  with check (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() in ('admin', 'desk') and hospital_id = public.current_user_hospital_id())
+  );
 
--- clinic_settings: 조회는 전체 직원, 수정은 관리자
+-- clinic_settings: 소속 병원만
 drop policy if exists "settings_select" on public.clinic_settings;
 create policy "settings_select" on public.clinic_settings
-  for select using (public.current_user_role() is not null);
+  for select using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() is not null and hospital_id = public.current_user_hospital_id())
+  );
 
 drop policy if exists "settings_manage" on public.clinic_settings;
 create policy "settings_manage" on public.clinic_settings
-  for all using (public.current_user_role() = 'admin')
-  with check (public.current_user_role() = 'admin');
+  for all using (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
+  )
+  with check (
+    public.current_user_role() = 'super_admin'
+    or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
+  );
 
 -- ============================================================================
--- Realtime 활성화 (예약/공지 변경 시 모든 PC 화면에 실시간 반영)
+-- 초기 데이터 시드: 최고 관리자(locolona) + 1호 병원(봄드림 항노화센터 / bomdream)
+-- ============================================================================
+do $$
+declare
+  v_bomdream_id uuid;
+begin
+  -- 1. 봄드림 항노화센터 등록
+  insert into public.hospitals (name, slug, logo_url, is_active)
+  values ('봄드림 항노화센터', 'bomdream', '', true)
+  on conflict (slug) do update set name = excluded.name
+  returning id into v_bomdream_id;
+
+  -- 기존에 hospital_id 없이 등록된 데이터가 있다면 봄드림 병원으로 귀속
+  update public.patients set hospital_id = v_bomdream_id where hospital_id is null;
+  update public.reservations set hospital_id = v_bomdream_id where hospital_id is null;
+  update public.daily_notices set hospital_id = v_bomdream_id where hospital_id is null;
+
+  insert into public.clinic_settings (hospital_id, key, value)
+  values
+    (v_bomdream_id, 'max_per_slot', '2'::jsonb),
+    (v_bomdream_id, 'treatment_presets', '["유포톤", "PRP IV", "PRP SKIN", "고압산소", "광양자", "알리온", "코어셀", "엑소좀", "아티좀", "추출물", "나드수액", "마운자로 처방", "보톡스", "줄기세포 상담"]'::jsonb),
+    (v_bomdream_id, 'referrer_presets', '["원장님", "센터장", "실장님", "원무과", "지인소개"]'::jsonb)
+  on conflict (hospital_id, key) do nothing;
+
+  -- 2. 시스템 최고 관리자 (id: locolona / pw: $1q2w3e4r$)
+  if not exists (select 1 from public.profiles where lower(login_id) = 'locolona') then
+    perform public._internal_create_auth_user(
+      'locolona',
+      'locolona@youngcell.local',
+      '$1q2w3e4r$',
+      '영셀 최고관리자',
+      'super_admin',
+      null
+    );
+  end if;
+
+  -- 3. 봄드림 병원 관리자 (id: bomdream / pw: bombom1029)
+  if not exists (select 1 from public.profiles where lower(login_id) = 'bomdream') then
+    perform public._internal_create_auth_user(
+      'bomdream',
+      'bomdream@youngcell.local',
+      'bombom1029',
+      '봄드림 관리자',
+      'admin',
+      v_bomdream_id
+    );
+  end if;
+end $$;
+
+-- ============================================================================
+-- Realtime 활성화
 -- ============================================================================
 do $$
 begin

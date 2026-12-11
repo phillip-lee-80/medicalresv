@@ -397,7 +397,7 @@ function jumpToDayFromCalendar(date: string) {
         <div class="space-y-1">
           <div class="flex flex-wrap items-center gap-2">
             <span class="rounded-lg bg-orange-200/80 px-2.5 py-0.5 text-xs font-extrabold text-orange-950">
-              봄드림_항노화센터 방문예약 LIST
+              {{ auth.currentHospital?.name || '방문예약' }} 방문예약 LIST
             </span>
             <span class="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
               <span class="h-2 w-2 rounded-full bg-emerald-500" />

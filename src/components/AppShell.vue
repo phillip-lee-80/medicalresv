@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   CalendarDays,
@@ -8,13 +8,12 @@ import {
   ShieldCheck,
   LogOut,
   Wifi,
-  Sparkles,
+  ArrowLeft,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
 import { useReservationStore } from '@/stores/reservations'
 import { useToastStore } from '@/stores/toast'
 import { ROLE_META } from '@/constants/clinic'
-import type { UserRole } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,91 +21,80 @@ const auth = useAuthStore()
 const store = useReservationStore()
 const toast = useToastStore()
 
-const navItems = [
-  { name: 'schedule', label: '방문예약 보드', to: '/', icon: CalendarDays },
-  { name: 'patients', label: '고객 이력', to: '/patients', icon: Users },
-  { name: 'import', label: '시트 가져오기/내보내기', to: '/import', icon: FileSpreadsheet },
-  { name: 'admin', label: '권한 · 설정', to: '/admin', icon: ShieldCheck },
-]
+const hospitalSlug = computed(
+  () => (route.params.hospitalSlug as string) || auth.currentHospital?.slug || '',
+)
 
-const demoRoles: UserRole[] = ['admin', 'desk', 'staff']
+const hospitalName = computed(() => auth.currentHospital?.name || '영셀 병원')
+const hospitalLogoUrl = computed(() => auth.currentHospital?.logo_url || '')
+const hospitalInitial = computed(() => hospitalName.value.trim().charAt(0) || '병')
 
-function handleSwitchDemoRole(newRole: UserRole) {
-  auth.switchDemoRole(newRole)
-  toast.info(`데모 권한이 [${ROLE_META[newRole].label}](으)로 전환되었습니다.`)
-}
-
-async function handleLogout() {
-  store.cleanupRealtime()
-  await auth.signOut()
-  router.push('/login')
-}
-
-onMounted(async () => {
-  if (!store.loaded) {
-    try {
-      await store.fetchAll()
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : '데이터를 불러오는 중 오류가 발생했습니다.')
-    }
+const navItems = computed(() => {
+  const base = `/${hospitalSlug.value}`
+  const items = [
+    { name: 'schedule', label: '방문예약 보드', to: base, icon: CalendarDays },
+    { name: 'patients', label: '고객 이력', to: `${base}/patients`, icon: Users },
+    { name: 'import', label: '시트 가져오기/내보내기', to: `${base}/import`, icon: FileSpreadsheet },
+  ]
+  if (auth.isAdmin) {
+    items.push({ name: 'admin', label: '관리 설정', to: `${base}/admin`, icon: ShieldCheck })
   }
+  return items
+})
+
+async function loadHospitalData() {
+  if (!auth.activeHospitalId) return
+  try {
+    await store.fetchAll()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : '데이터를 불러오는 중 오류가 발생했습니다.')
+  }
+}
+
+watch(
+  () => auth.activeHospitalId,
+  () => {
+    loadHospitalData()
+  },
+)
+
+onMounted(() => {
+  loadHospitalData()
 })
 
 onUnmounted(() => {
   store.cleanupRealtime()
 })
+
+async function handleLogout() {
+  store.resetState()
+  await auth.signOut()
+  router.push('/login')
+}
 </script>
 
 <template>
   <div class="flex min-h-screen flex-col bg-slate-50">
-    <!-- 데모 모드 배너 (Supabase 미연결 시 즉시 역할별 테스트 가능) -->
-    <div
-      v-if="auth.demoMode"
-      class="border-b border-amber-200 bg-amber-50/90 px-4 py-2 text-xs text-amber-900"
-    >
-      <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
-          <Sparkles class="h-3.5 w-3.5 text-amber-600" />
-          <span>
-            <strong>로컬 데모 모드</strong>로 실행 중입니다.
-            <span class="hidden sm:inline">
-              권한을 즉시 전환하며 원무과/일반직원 차이를 테스트할 수 있습니다. (.env에 Supabase 키 입력 시 실서버 연동)
-            </span>
-          </span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="font-medium text-amber-800">권한 체험:</span>
-          <button
-            v-for="r in demoRoles"
-            :key="r"
-            type="button"
-            class="rounded-md px-2.5 py-1 text-xs font-semibold transition"
-            :class="
-              auth.role === r
-                ? 'bg-amber-700 text-white shadow-xs'
-                : 'bg-white text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100'
-            "
-            @click="handleSwitchDemoRole(r)"
-          >
-            {{ ROLE_META[r].label }}
-          </button>
-        </div>
-      </div>
-    </div>
-
     <!-- 상단 네비게이션 -->
     <header class="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div class="mx-auto flex h-15 max-w-[1600px] items-center justify-between gap-4 px-4">
         <div class="flex items-center gap-6">
-          <RouterLink to="/" class="flex items-center gap-2.5">
+          <RouterLink :to="`/${hospitalSlug}`" class="flex items-center gap-2.5">
+            <img
+              v-if="hospitalLogoUrl"
+              :src="hospitalLogoUrl"
+              :alt="hospitalName"
+              class="h-9 w-9 rounded-xl border border-slate-200 object-cover shadow-xs"
+            />
             <div
+              v-else
               class="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-sm font-bold text-white shadow-xs"
             >
-              봄
+              {{ hospitalInitial }}
             </div>
             <div class="leading-tight">
-              <div class="text-sm font-bold tracking-tight text-slate-900">봄드림 항노화센터</div>
-              <div class="text-[11px] font-medium text-slate-500">방문예약 관리 시스템</div>
+              <div class="text-sm font-bold tracking-tight text-slate-900">{{ hospitalName }}</div>
+              <div class="text-[11px] font-medium text-slate-500">영셀 병원 예약 관리 시스템</div>
             </div>
           </RouterLink>
 
@@ -129,9 +117,16 @@ onUnmounted(() => {
         </div>
 
         <div class="flex items-center gap-3">
-          <!-- Supabase 실시간 연결 표시 -->
+          <RouterLink
+            v-if="auth.isSuperAdmin"
+            to="/super/dashboard"
+            class="hidden items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-xs font-semibold text-purple-700 hover:bg-purple-100 sm:inline-flex"
+          >
+            <ArrowLeft class="h-3.5 w-3.5" />
+            통합 관리자
+          </RouterLink>
+
           <div
-            v-if="!auth.demoMode"
             class="hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium lg:flex"
             :class="
               store.realtimeConnected
@@ -143,11 +138,12 @@ onUnmounted(() => {
             <span>{{ store.realtimeConnected ? '실시간 동기화 중' : '연결 대기' }}</span>
           </div>
 
-          <!-- 사용자 정보 및 역할 배지 -->
           <div v-if="auth.user" class="flex items-center gap-2.5">
             <div class="hidden text-right sm:block">
               <div class="text-xs font-semibold text-slate-800">{{ auth.user.full_name }}</div>
-              <div class="text-[11px] text-slate-500">{{ auth.user.email }}</div>
+              <div class="text-[11px] text-slate-500">
+                {{ auth.user.login_id || auth.user.email }}
+              </div>
             </div>
             <span
               class="rounded-full border px-2.5 py-0.5 text-xs font-semibold"

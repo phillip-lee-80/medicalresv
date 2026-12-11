@@ -44,10 +44,16 @@ export const ROLE_META: Record<
   UserRole,
   { label: string; shortLabel: string; description: string; badgeClass: string }
 > = {
+  super_admin: {
+    label: '최고 관리자',
+    shortLabel: '최고관리자',
+    description: '전체 병원 생성·관리, 월별 병원 통계 대시보드, 시스템 설정',
+    badgeClass: 'bg-purple-100 text-purple-800 border-purple-200',
+  },
   admin: {
-    label: '관리자',
+    label: '병원 관리자',
     shortLabel: '관리자',
-    description: '전체 예약 관리, 원무과 확정/시술여부 체크, 직원 권한 및 데이터 가져오기',
+    description: '병원 멤버 관리(원무과/일반직원), 관리자 설정, 전체 예약·프리셋 관리',
     badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   },
   desk: {
@@ -57,8 +63,8 @@ export const ROLE_META: Record<
     badgeClass: 'bg-sky-100 text-sky-800 border-sky-200',
   },
   staff: {
-    label: '일반 직원',
-    shortLabel: '일반 직원',
+    label: '일반직원',
+    shortLabel: '일반직원',
     description: '예약 등록/수정 및 고객 이력 조회 (예약확정·시술여부는 원무과 전용)',
     badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
   },

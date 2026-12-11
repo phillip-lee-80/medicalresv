@@ -3,7 +3,6 @@ import { ref } from 'vue'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 import { useAuthStore } from '@/stores/auth'
-import { createDemoSeedData } from '@/data/demoSeed'
 import {
   DEFAULT_MAX_PER_SLOT,
   DEFAULT_REFERRER_PRESETS,
@@ -22,15 +21,6 @@ import type {
   ReservationInput,
   TreatmentStatus,
 } from '@/types'
-
-const DEMO_STORAGE_KEY = 'bomdream_clinic_demo_v1'
-
-interface DemoStoragePayload {
-  patients: Patient[]
-  reservations: Reservation[]
-  notices: DailyNotice[]
-  settings: ClinicSettings
-}
 
 function defaultSettings(): ClinicSettings {
   return {
@@ -55,47 +45,10 @@ export const useReservationStore = defineStore('reservations', () => {
   const notices = ref<DailyNotice[]>([])
   const settings = ref<ClinicSettings>(defaultSettings())
   const loading = ref(false)
-  const loaded = ref(false)
+  const loadedHospitalId = ref<string | null>(null)
   const realtimeConnected = ref(false)
 
   let realtimeChannel: RealtimeChannel | null = null
-
-  function persistDemoData() {
-    const payload: DemoStoragePayload = {
-      patients: patients.value,
-      reservations: reservations.value,
-      notices: notices.value,
-      settings: settings.value,
-    }
-    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(payload))
-  }
-
-  function loadDemoData() {
-    const raw = localStorage.getItem(DEMO_STORAGE_KEY)
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as DemoStoragePayload
-        patients.value = parsed.patients || []
-        reservations.value = parsed.reservations || []
-        notices.value = parsed.notices || []
-        settings.value = { ...defaultSettings(), ...(parsed.settings || {}) }
-        return
-      } catch {
-        // Fallback to fresh seed
-      }
-    }
-    const seed = createDemoSeedData()
-    patients.value = seed.patients
-    reservations.value = seed.reservations
-    notices.value = seed.notices
-    settings.value = defaultSettings()
-    persistDemoData()
-  }
-
-  function resetDemoData() {
-    localStorage.removeItem(DEMO_STORAGE_KEY)
-    loadDemoData()
-  }
 
   function cleanupRealtime() {
     if (realtimeChannel && supabase) {
@@ -105,16 +58,24 @@ export const useReservationStore = defineStore('reservations', () => {
     }
   }
 
-  function setupRealtime() {
-    const auth = useAuthStore()
-    if (auth.demoMode || !supabase) return
+  function resetState() {
+    cleanupRealtime()
+    reservations.value = []
+    patients.value = []
+    notices.value = []
+    settings.value = defaultSettings()
+    loadedHospitalId.value = null
+  }
+
+  function setupRealtime(hospitalId: string) {
+    if (!supabase) return
     cleanupRealtime()
 
     realtimeChannel = supabase
-      .channel('clinic-live-sync')
+      .channel(`clinic-live-${hospitalId}`)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'reservations' },
+        { event: '*', schema: 'public', table: 'reservations', filter: `hospital_id=eq.${hospitalId}` },
         (payload) => {
           if (payload.eventType === 'INSERT') {
             const incoming = payload.new as Reservation
@@ -134,7 +95,7 @@ export const useReservationStore = defineStore('reservations', () => {
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'daily_notices' },
+        { event: '*', schema: 'public', table: 'daily_notices', filter: `hospital_id=eq.${hospitalId}` },
         (payload) => {
           if (payload.eventType === 'INSERT') {
             const incoming = payload.new as DailyNotice
@@ -153,7 +114,7 @@ export const useReservationStore = defineStore('reservations', () => {
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'patients' },
+        { event: '*', schema: 'public', table: 'patients', filter: `hospital_id=eq.${hospitalId}` },
         (payload) => {
           if (payload.eventType === 'INSERT') {
             const incoming = payload.new as Patient
@@ -175,26 +136,33 @@ export const useReservationStore = defineStore('reservations', () => {
       })
   }
 
-  async function fetchAll() {
+  async function fetchAll(force = false) {
     const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
+    if (!supabase || !hospitalId) return
+    if (!force && loadedHospitalId.value === hospitalId) return
+
     loading.value = true
     try {
-      if (auth.demoMode || !supabase) {
-        loadDemoData()
-        loaded.value = true
-        return
-      }
-
       const [resResult, patResult, noticeResult, setResult] = await Promise.all([
         supabase
           .from('reservations')
           .select('*')
+          .eq('hospital_id', hospitalId)
           .order('reservation_date', { ascending: true })
           .order('time_slot', { ascending: true })
           .order('created_at', { ascending: true }),
-        supabase.from('patients').select('*').order('name', { ascending: true }),
-        supabase.from('daily_notices').select('*').order('notice_date', { ascending: true }),
-        supabase.from('clinic_settings').select('*'),
+        supabase
+          .from('patients')
+          .select('*')
+          .eq('hospital_id', hospitalId)
+          .order('name', { ascending: true }),
+        supabase
+          .from('daily_notices')
+          .select('*')
+          .eq('hospital_id', hospitalId)
+          .order('notice_date', { ascending: true }),
+        supabase.from('clinic_settings').select('*').eq('hospital_id', hospitalId),
       ])
 
       if (resResult.error) throw resResult.error
@@ -205,8 +173,8 @@ export const useReservationStore = defineStore('reservations', () => {
       patients.value = (patResult.data || []) as Patient[]
       notices.value = (noticeResult.data || []) as DailyNotice[]
 
+      const next = defaultSettings()
       if (setResult.data && setResult.data.length > 0) {
-        const next = defaultSettings()
         for (const row of setResult.data as { key: string; value: unknown }[]) {
           if (row.key === 'max_per_slot' && typeof row.value === 'number') {
             next.max_per_slot = row.value
@@ -216,11 +184,11 @@ export const useReservationStore = defineStore('reservations', () => {
             next.referrer_presets = row.value as string[]
           }
         }
-        settings.value = next
       }
+      settings.value = next
 
-      loaded.value = true
-      setupRealtime()
+      loadedHospitalId.value = hospitalId
+      setupRealtime(hospitalId)
     } finally {
       loading.value = false
     }
@@ -240,6 +208,9 @@ export const useReservationStore = defineStore('reservations', () => {
 
   async function upsertPatientFromReservation(input: ReservationInput): Promise<string | null> {
     const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
+    if (!supabase || !hospitalId) return null
+
     const cleanName = input.patient_name.trim()
     if (!cleanName) return null
 
@@ -260,35 +231,20 @@ export const useReservationStore = defineStore('reservations', () => {
       }
 
       if (Object.keys(updatedFields).length > 0) {
-        if (auth.demoMode || !supabase) {
-          Object.assign(existing, updatedFields)
-          persistDemoData()
-        } else {
-          await supabase.from('patients').update(updatedFields).eq('id', existing.id)
-          Object.assign(existing, updatedFields)
-        }
+        await supabase.from('patients').update(updatedFields).eq('id', existing.id)
+        Object.assign(existing, updatedFields)
       }
       return existing.id
     }
 
     const newPatientPayload: Omit<Patient, 'id' | 'created_at' | 'updated_at'> = {
+      hospital_id: hospitalId,
       name: cleanName,
       gender: input.gender || '',
       birth_date: input.birth_date || '',
       phone: cleanPhone,
       grade: inferredGrade,
       memo: input.notes || '',
-    }
-
-    if (auth.demoMode || !supabase) {
-      const created: Patient = {
-        id: `pat-${crypto.randomUUID()}`,
-        ...newPatientPayload,
-        created_at: new Date().toISOString(),
-      }
-      patients.value.push(created)
-      persistDemoData()
-      return created.id
     }
 
     const { data, error } = await supabase
@@ -310,8 +266,12 @@ export const useReservationStore = defineStore('reservations', () => {
 
   async function saveReservation(input: ReservationInput, editingId?: string): Promise<Reservation> {
     const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
+    if (!supabase || !hospitalId) throw new Error('병원 연결 정보를 찾을 수 없습니다.')
+
     const cleanInput: ReservationInput = {
       ...input,
+      hospital_id: hospitalId,
       patient_name: input.patient_name.trim(),
       phone: formatPhoneNumber(input.phone || ''),
       referrer: (input.referrer || '').trim(),
@@ -320,7 +280,6 @@ export const useReservationStore = defineStore('reservations', () => {
       treatment: (input.treatment || '').trim(),
     }
 
-    // 일반 직원(staff)은 상태 변경 불가 보장
     if (!auth.canCheckStatus) {
       if (editingId) {
         const existing = reservations.value.find((r) => r.id === editingId)
@@ -334,35 +293,6 @@ export const useReservationStore = defineStore('reservations', () => {
 
     const patientId = await upsertPatientFromReservation(cleanInput)
     cleanInput.patient_id = patientId
-
-    if (auth.demoMode || !supabase) {
-      const now = new Date().toISOString()
-      if (editingId) {
-        const idx = reservations.value.findIndex((r) => r.id === editingId)
-        if (idx === -1) throw new Error('예약을 찾을 수 없습니다.')
-        const updated: Reservation = {
-          ...reservations.value[idx],
-          ...cleanInput,
-          updated_by: auth.user?.id ?? null,
-          updated_at: now,
-        }
-        reservations.value[idx] = updated
-        persistDemoData()
-        return updated
-      } else {
-        const created: Reservation = {
-          id: `res-${crypto.randomUUID()}`,
-          ...cleanInput,
-          created_by: auth.user?.id ?? null,
-          updated_by: auth.user?.id ?? null,
-          created_at: now,
-          updated_at: now,
-        }
-        reservations.value.push(created)
-        persistDemoData()
-        return created
-      }
-    }
 
     if (editingId) {
       const { data, error } = await supabase
@@ -392,12 +322,7 @@ export const useReservationStore = defineStore('reservations', () => {
   }
 
   async function deleteReservation(id: string) {
-    const auth = useAuthStore()
-    if (auth.demoMode || !supabase) {
-      reservations.value = reservations.value.filter((r) => r.id !== id)
-      persistDemoData()
-      return
-    }
+    if (!supabase) return
     const { error } = await supabase.from('reservations').delete().eq('id', id)
     if (error) throw error
     reservations.value = reservations.value.filter((r) => r.id !== id)
@@ -408,6 +333,7 @@ export const useReservationStore = defineStore('reservations', () => {
     if (!auth.canCheckStatus) {
       throw new Error('예약확정 체크는 원무과 또는 관리자만 가능합니다.')
     }
+    if (!supabase) return
     const target = reservations.value.find((r) => r.id === id)
     if (!target) return
 
@@ -417,15 +343,6 @@ export const useReservationStore = defineStore('reservations', () => {
       ...(status !== 'cancelled' && target.treatment_status === 'cancelled'
         ? { treatment_status: 'pending' as TreatmentStatus }
         : {}),
-    }
-
-    if (auth.demoMode || !supabase) {
-      Object.assign(target, patch, {
-        confirmed_by: auth.user?.id ?? null,
-        confirmed_at: new Date().toISOString(),
-      })
-      persistDemoData()
-      return
     }
 
     const { data, error } = await supabase
@@ -444,6 +361,7 @@ export const useReservationStore = defineStore('reservations', () => {
     if (!auth.canCheckStatus) {
       throw new Error('시술여부 체크는 원무과 또는 관리자만 가능합니다.')
     }
+    if (!supabase) return
     const target = reservations.value.find((r) => r.id === id)
     if (!target) return
 
@@ -452,15 +370,6 @@ export const useReservationStore = defineStore('reservations', () => {
       ...(status === 'completed' && target.confirm_status === 'pending'
         ? { confirm_status: 'confirmed' as ConfirmStatus }
         : {}),
-    }
-
-    if (auth.demoMode || !supabase) {
-      Object.assign(target, patch, {
-        completed_by: auth.user?.id ?? null,
-        completed_at: new Date().toISOString(),
-      })
-      persistDemoData()
-      return
     }
 
     const { data, error } = await supabase
@@ -479,27 +388,11 @@ export const useReservationStore = defineStore('reservations', () => {
     editingId?: string,
   ) {
     const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
     if (!auth.canManageNotices) {
       throw new Error('일자별 공지는 원무과 또는 관리자만 관리할 수 있습니다.')
     }
-
-    if (auth.demoMode || !supabase) {
-      if (editingId) {
-        const idx = notices.value.findIndex((n) => n.id === editingId)
-        if (idx >= 0) {
-          notices.value[idx] = { ...notices.value[idx], ...payload }
-        }
-      } else {
-        notices.value.push({
-          id: `notice-${crypto.randomUUID()}`,
-          ...payload,
-          created_by: auth.user?.id ?? null,
-          created_at: new Date().toISOString(),
-        })
-      }
-      persistDemoData()
-      return
-    }
+    if (!supabase || !hospitalId) return
 
     if (editingId) {
       const { data, error } = await supabase
@@ -514,7 +407,7 @@ export const useReservationStore = defineStore('reservations', () => {
     } else {
       const { data, error } = await supabase
         .from('daily_notices')
-        .insert({ ...payload, created_by: auth.user?.id ?? null })
+        .insert({ ...payload, hospital_id: hospitalId, created_by: auth.user?.id ?? null })
         .select()
         .single()
       if (error) throw error
@@ -530,11 +423,7 @@ export const useReservationStore = defineStore('reservations', () => {
     if (!auth.canManageNotices) {
       throw new Error('일자별 공지는 원무과 또는 관리자만 삭제할 수 있습니다.')
     }
-    if (auth.demoMode || !supabase) {
-      notices.value = notices.value.filter((n) => n.id !== id)
-      persistDemoData()
-      return
-    }
+    if (!supabase) return
     const { error } = await supabase.from('daily_notices').delete().eq('id', id)
     if (error) throw error
     notices.value = notices.value.filter((n) => n.id !== id)
@@ -545,25 +434,14 @@ export const useReservationStore = defineStore('reservations', () => {
     editingId?: string,
   ) {
     const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
+    if (!supabase || !hospitalId) return
+
     const clean = {
       ...payload,
+      hospital_id: hospitalId,
       name: payload.name.trim(),
       phone: formatPhoneNumber(payload.phone || ''),
-    }
-
-    if (auth.demoMode || !supabase) {
-      if (editingId) {
-        const idx = patients.value.findIndex((p) => p.id === editingId)
-        if (idx >= 0) patients.value[idx] = { ...patients.value[idx], ...clean }
-      } else {
-        patients.value.push({
-          id: `pat-${crypto.randomUUID()}`,
-          ...clean,
-          created_at: new Date().toISOString(),
-        })
-      }
-      persistDemoData()
-      return
     }
 
     if (editingId) {
@@ -592,18 +470,19 @@ export const useReservationStore = defineStore('reservations', () => {
 
   async function updateSettings(next: ClinicSettings) {
     const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
     if (!auth.isAdmin) throw new Error('관리자만 설정을 변경할 수 있습니다.')
+    if (!supabase || !hospitalId) return
+
     settings.value = { ...next }
-    if (auth.demoMode || !supabase) {
-      persistDemoData()
-      return
-    }
     const rows = [
-      { key: 'max_per_slot', value: next.max_per_slot },
-      { key: 'treatment_presets', value: next.treatment_presets },
-      { key: 'referrer_presets', value: next.referrer_presets },
+      { hospital_id: hospitalId, key: 'max_per_slot', value: next.max_per_slot },
+      { hospital_id: hospitalId, key: 'treatment_presets', value: next.treatment_presets },
+      { hospital_id: hospitalId, key: 'referrer_presets', value: next.referrer_presets },
     ]
-    const { error } = await supabase.from('clinic_settings').upsert(rows, { onConflict: 'key' })
+    const { error } = await supabase
+      .from('clinic_settings')
+      .upsert(rows, { onConflict: 'hospital_id,key' })
     if (error) throw error
   }
 
@@ -613,9 +492,11 @@ export const useReservationStore = defineStore('reservations', () => {
     skipDuplicates = true,
   ): Promise<{ insertedReservations: number; skippedDuplicates: number; insertedNotices: number; newPatients: number }> {
     const auth = useAuthStore()
+    const hospitalId = auth.activeHospitalId
     if (!auth.canImportData) {
       throw new Error('데이터 가져오기는 관리자 또는 원무과 권한이 필요합니다.')
     }
+    if (!supabase || !hospitalId) throw new Error('병원 연결 정보를 찾을 수 없습니다.')
 
     const existingKeys = new Set(
       reservations.value.map(
@@ -635,7 +516,6 @@ export const useReservationStore = defineStore('reservations', () => {
       toInsert.push(row)
     }
 
-    // 1. 신규 고객 자동 추출 및 생성
     const patientMap = new Map<string, Patient>()
     for (const p of patients.value) {
       patientMap.set(p.name.trim(), p)
@@ -649,6 +529,7 @@ export const useReservationStore = defineStore('reservations', () => {
       if (!cleanName || patientMap.has(cleanName) || queuedNames.has(cleanName)) continue
       queuedNames.add(cleanName)
       newPatientsPayloads.push({
+        hospital_id: hospitalId,
         name: cleanName,
         gender: row.gender,
         birth_date: row.birth_date,
@@ -659,36 +540,21 @@ export const useReservationStore = defineStore('reservations', () => {
     }
 
     let newPatientsCount = 0
-    if (newPatientsPayloads.length > 0) {
-      if (auth.demoMode || !supabase) {
-        for (const payload of newPatientsPayloads) {
-          const created: Patient = {
-            id: `pat-${crypto.randomUUID()}`,
-            ...payload,
-            created_at: new Date().toISOString(),
-          }
+    for (let i = 0; i < newPatientsPayloads.length; i += 100) {
+      const chunk = newPatientsPayloads.slice(i, i + 100)
+      const { data, error } = await supabase.from('patients').insert(chunk).select()
+      if (error) throw error
+      for (const created of (data || []) as Patient[]) {
+        if (!patients.value.some((p) => p.id === created.id)) {
           patients.value.push(created)
-          patientMap.set(created.name.trim(), created)
-          newPatientsCount++
         }
-      } else {
-        for (let i = 0; i < newPatientsPayloads.length; i += 100) {
-          const chunk = newPatientsPayloads.slice(i, i + 100)
-          const { data, error } = await supabase.from('patients').insert(chunk).select()
-          if (error) throw error
-          for (const created of (data || []) as Patient[]) {
-            if (!patients.value.some((p) => p.id === created.id)) {
-              patients.value.push(created)
-            }
-            patientMap.set(created.name.trim(), created)
-            newPatientsCount++
-          }
-        }
+        patientMap.set(created.name.trim(), created)
+        newPatientsCount++
       }
     }
 
-    // 2. 예약 일괄 삽입
     const reservationPayloads: ReservationInput[] = toInsert.map((row) => ({
+      hospital_id: hospitalId,
       reservation_date: row.reservation_date,
       time_slot: row.time_slot,
       referrer: row.referrer,
@@ -707,35 +573,18 @@ export const useReservationStore = defineStore('reservations', () => {
     }))
 
     let insertedReservations = 0
-    if (reservationPayloads.length > 0) {
-      if (auth.demoMode || !supabase) {
-        const now = new Date().toISOString()
-        for (const payload of reservationPayloads) {
-          reservations.value.push({
-            id: `res-${crypto.randomUUID()}`,
-            ...payload,
-            created_by: auth.user?.id ?? null,
-            created_at: now,
-            updated_at: now,
-          })
-          insertedReservations++
+    for (let i = 0; i < reservationPayloads.length; i += 100) {
+      const chunk = reservationPayloads.slice(i, i + 100)
+      const { data, error } = await supabase.from('reservations').insert(chunk).select()
+      if (error) throw error
+      for (const created of (data || []) as Reservation[]) {
+        if (!reservations.value.some((r) => r.id === created.id)) {
+          reservations.value.push(created)
         }
-      } else {
-        for (let i = 0; i < reservationPayloads.length; i += 100) {
-          const chunk = reservationPayloads.slice(i, i + 100)
-          const { data, error } = await supabase.from('reservations').insert(chunk).select()
-          if (error) throw error
-          for (const created of (data || []) as Reservation[]) {
-            if (!reservations.value.some((r) => r.id === created.id)) {
-              reservations.value.push(created)
-            }
-            insertedReservations++
-          }
-        }
+        insertedReservations++
       }
     }
 
-    // 3. 공지 배너 삽입 (중복 제외)
     const existingNoticeKeys = new Set(
       notices.value.map((n) => `${n.notice_date}|${n.content.trim()}`),
     )
@@ -748,42 +597,25 @@ export const useReservationStore = defineStore('reservations', () => {
 
     let insertedNotices = 0
     if (noticesToInsert.length > 0) {
-      if (auth.demoMode || !supabase) {
-        for (const n of noticesToInsert) {
-          notices.value.push({
-            id: `notice-${crypto.randomUUID()}`,
+      const { data, error } = await supabase
+        .from('daily_notices')
+        .insert(
+          noticesToInsert.map((n) => ({
+            hospital_id: hospitalId,
             notice_date: n.notice_date,
             content: n.content,
             restriction: n.restriction,
             created_by: auth.user?.id ?? null,
-            created_at: new Date().toISOString(),
-          })
-          insertedNotices++
+          })),
+        )
+        .select()
+      if (error) throw error
+      for (const created of (data || []) as DailyNotice[]) {
+        if (!notices.value.some((x) => x.id === created.id)) {
+          notices.value.push(created)
         }
-      } else {
-        const { data, error } = await supabase
-          .from('daily_notices')
-          .insert(
-            noticesToInsert.map((n) => ({
-              notice_date: n.notice_date,
-              content: n.content,
-              restriction: n.restriction,
-              created_by: auth.user?.id ?? null,
-            })),
-          )
-          .select()
-        if (error) throw error
-        for (const created of (data || []) as DailyNotice[]) {
-          if (!notices.value.some((x) => x.id === created.id)) {
-            notices.value.push(created)
-          }
-          insertedNotices++
-        }
+        insertedNotices++
       }
-    }
-
-    if (auth.demoMode || !supabase) {
-      persistDemoData()
     }
 
     return {
@@ -800,11 +632,10 @@ export const useReservationStore = defineStore('reservations', () => {
     notices,
     settings,
     loading,
-    loaded,
     realtimeConnected,
     fetchAll,
+    resetState,
     cleanupRealtime,
-    resetDemoData,
     saveReservation,
     deleteReservation,
     updateConfirmStatus,

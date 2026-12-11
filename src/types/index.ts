@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'desk' | 'staff'
+export type UserRole = 'super_admin' | 'admin' | 'desk' | 'staff'
 
 export type Gender = '' | '여' | '남'
 
@@ -12,8 +12,31 @@ export type TreatmentStatus = 'pending' | 'completed' | 'cancelled'
 
 export type NoticeRestriction = 'none' | 'morning_only' | 'afternoon_only' | 'closed'
 
+export interface Hospital {
+  id: string
+  slug: string
+  name: string
+  logo_url: string
+  is_active: boolean
+  created_at?: string
+  updated_at?: string
+}
+
+export interface HospitalMonthlyStat {
+  hospital_id: string
+  hospital_name: string
+  slug: string
+  is_active: boolean
+  total_count: number
+  confirmed_count: number
+  completed_count: number
+  cancelled_count: number
+}
+
 export interface UserProfile {
   id: string
+  hospital_id: string | null
+  login_id: string | null
   email: string
   full_name: string
   role: UserRole
@@ -24,6 +47,7 @@ export interface UserProfile {
 
 export interface Patient {
   id: string
+  hospital_id?: string | null
   name: string
   gender: Gender
   birth_date: string
@@ -36,6 +60,7 @@ export interface Patient {
 
 export interface Reservation {
   id: string
+  hospital_id?: string | null
   reservation_date: string // YYYY-MM-DD
   time_slot: string // HH:mm e.g. '09:30'
   referrer: string
@@ -68,6 +93,7 @@ export type ReservationInput = Omit<
 
 export interface DailyNotice {
   id: string
+  hospital_id?: string | null
   notice_date: string // YYYY-MM-DD
   content: string
   restriction: NoticeRestriction

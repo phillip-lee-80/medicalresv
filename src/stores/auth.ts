@@ -1,114 +1,141 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
-import { DEMO_PROFILES } from '@/data/demoSeed'
-import type { UserProfile, UserRole } from '@/types'
-
-const DEMO_ROLE_STORAGE_KEY = 'bomdream_demo_role'
-const DEMO_MODE_STORAGE_KEY = 'bomdream_demo_mode'
+import type { Hospital, HospitalMonthlyStat, UserProfile, UserRole } from '@/types'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<UserProfile | null>(null)
+  const currentHospital = ref<Hospital | null>(null)
+  const hospitals = ref<Hospital[]>([])
   const allProfiles = ref<UserProfile[]>([])
   const initialized = ref(false)
   const loading = ref(false)
-  const demoMode = ref(!isSupabaseConfigured)
 
   const isAuthenticated = computed(() => Boolean(user.value))
   const role = computed<UserRole>(() => user.value?.role ?? 'staff')
-  const isAdmin = computed(() => role.value === 'admin')
+  const isSuperAdmin = computed(() => role.value === 'super_admin')
+  const isAdmin = computed(() => role.value === 'admin' || role.value === 'super_admin')
   const isDesk = computed(() => role.value === 'desk')
   const isStaff = computed(() => role.value === 'staff')
 
-  // 시트 규칙 3번: 예약확정 및 시술여부란은 원무과(desk) 및 관리자(admin)만 체크 가능
-  const canCheckStatus = computed(() => role.value === 'admin' || role.value === 'desk')
-  const canManageNotices = computed(() => role.value === 'admin' || role.value === 'desk')
-  const canManageUsers = computed(() => role.value === 'admin')
-  const canImportData = computed(() => role.value === 'admin' || role.value === 'desk')
+  // 시트 규칙 3번: 예약확정 및 시술여부란은 원무과(desk), 병원 관리자(admin), 최고 관리자만 체크 가능
+  const canCheckStatus = computed(
+    () => role.value === 'super_admin' || role.value === 'admin' || role.value === 'desk',
+  )
+  const canManageNotices = computed(
+    () => role.value === 'super_admin' || role.value === 'admin' || role.value === 'desk',
+  )
+  const canManageUsers = computed(() => role.value === 'admin' || role.value === 'super_admin')
+  const canImportData = computed(
+    () => role.value === 'super_admin' || role.value === 'admin' || role.value === 'desk',
+  )
 
-  function enterDemoMode(preferredRole?: UserRole) {
-    demoMode.value = true
-    localStorage.setItem(DEMO_MODE_STORAGE_KEY, '1')
-    const savedRole = (preferredRole ||
-      (localStorage.getItem(DEMO_ROLE_STORAGE_KEY) as UserRole | null) ||
-      'admin') as UserRole
-    const matched = DEMO_PROFILES.find((p) => p.role === savedRole) || DEMO_PROFILES[0]
-    user.value = { ...matched }
-    allProfiles.value = DEMO_PROFILES.map((p) => ({ ...p }))
-    localStorage.setItem(DEMO_ROLE_STORAGE_KEY, matched.role)
-  }
+  const activeHospitalId = computed(() => currentHospital.value?.id ?? user.value?.hospital_id ?? null)
 
-  function switchDemoRole(newRole: UserRole) {
-    if (!demoMode.value) return
-    const matched = allProfiles.value.find((p) => p.role === newRole) || DEMO_PROFILES[0]
-    user.value = { ...matched }
-    localStorage.setItem(DEMO_ROLE_STORAGE_KEY, matched.role)
-  }
-
-  async function fetchProfile(userId: string) {
+  async function fetchProfile(userId: string): Promise<UserProfile | null> {
     if (!supabase) return null
     const { data, error } = await supabase
       .from('profiles')
       .select('*')
       .eq('id', userId)
       .single()
-
     if (error || !data) return null
     return data as UserProfile
   }
 
-  async function fetchAllProfiles() {
-    if (demoMode.value) {
-      if (allProfiles.value.length === 0) {
-        allProfiles.value = DEMO_PROFILES.map((p) => ({ ...p }))
-      }
-      return
+  async function fetchHospitalById(hospitalId: string): Promise<Hospital | null> {
+    if (!supabase) return null
+    const { data, error } = await supabase
+      .from('hospitals')
+      .select('*')
+      .eq('id', hospitalId)
+      .single()
+    if (error || !data) return null
+    return data as Hospital
+  }
+
+  async function fetchHospitalBySlug(slug: string): Promise<Hospital | null> {
+    if (!supabase) return null
+    const cleanSlug = slug.trim().toLowerCase()
+    const { data, error } = await supabase
+      .from('hospitals')
+      .select('*')
+      .eq('slug', cleanSlug)
+      .single()
+    if (error || !data) return null
+    return data as Hospital
+  }
+
+  async function setActiveHospitalBySlug(slug: string): Promise<Hospital | null> {
+    const found = await fetchHospitalBySlug(slug)
+    if (found) {
+      currentHospital.value = found
     }
+    return found
+  }
+
+  async function fetchAllHospitals() {
     if (!supabase) return
     const { data, error } = await supabase
-      .from('profiles')
+      .from('hospitals')
       .select('*')
       .order('created_at', { ascending: true })
     if (!error && data) {
+      hospitals.value = data as Hospital[]
+    }
+  }
+
+  async function fetchAllProfiles() {
+    if (!supabase || !user.value) return
+    let query = supabase.from('profiles').select('*').order('created_at', { ascending: true })
+    if (user.value.role !== 'super_admin' && activeHospitalId.value) {
+      query = query.eq('hospital_id', activeHospitalId.value)
+    }
+    const { data, error } = await query
+    if (!error && data) {
       allProfiles.value = data as UserProfile[]
     }
+  }
+
+  async function hydrateSessionUser(userId: string) {
+    const profile = await fetchProfile(userId)
+    if (!profile || !profile.is_active) {
+      user.value = null
+      currentHospital.value = null
+      allProfiles.value = []
+      return null
+    }
+    user.value = profile
+    if (profile.hospital_id) {
+      currentHospital.value = await fetchHospitalById(profile.hospital_id)
+    } else if (profile.role === 'super_admin') {
+      await fetchAllHospitals()
+    }
+    await fetchAllProfiles()
+    return profile
   }
 
   async function initialize() {
     if (initialized.value) return
     loading.value = true
     try {
-      if (!isSupabaseConfigured || !supabase) {
-        enterDemoMode()
-        return
-      }
-
-      // Supabase가 설정된 상태에서는 이전 데모 모드 플래그를 자동 해제하고 실서버 세션을 우선 확인
-      localStorage.removeItem(DEMO_MODE_STORAGE_KEY)
-      demoMode.value = false
+      if (!isSupabaseConfigured || !supabase) return
 
       const {
         data: { session },
       } = await supabase.auth.getSession()
 
       if (session?.user) {
-        demoMode.value = false
-        const profile = await fetchProfile(session.user.id)
-        if (profile) {
-          user.value = profile
-          await fetchAllProfiles()
-        }
+        await hydrateSessionUser(session.user.id)
       }
 
-      supabase.auth.onAuthStateChange(async (_event, session) => {
-        if (demoMode.value) return
-        if (session?.user) {
-          const profile = await fetchProfile(session.user.id)
-          user.value = profile
-          if (profile) await fetchAllProfiles()
-        } else {
+      supabase.auth.onAuthStateChange(async (event, session) => {
+        if (event === 'SIGNED_OUT') {
           user.value = null
+          currentHospital.value = null
           allProfiles.value = []
+        } else if (session?.user && (!user.value || user.value.id !== session.user.id)) {
+          await hydrateSessionUser(session.user.id)
         }
       })
     } finally {
@@ -117,131 +144,218 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function signIn(email: string, password: string) {
+  async function signIn(loginIdOrEmail: string, password: string): Promise<UserProfile> {
     if (!supabase) {
-      throw new Error('Supabase 환경변수가 설정되지 않았습니다.')
+      throw new Error('Supabase가 설정되지 않았습니다. .env 파일을 확인해주세요.')
     }
     loading.value = true
     try {
-      demoMode.value = false
-      localStorage.removeItem(DEMO_MODE_STORAGE_KEY)
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-      if (error) throw error
-      if (data.user) {
-        const profile = await fetchProfile(data.user.id)
-        if (!profile) throw new Error('직원 프로필을 찾을 수 없습니다. 관리자에게 문의하세요.')
-        if (!profile.is_active) {
-          await supabase.auth.signOut()
-          throw new Error('비활성화된 계정입니다. 관리자에게 문의하세요.')
-        }
-        user.value = profile
-        await fetchAllProfiles()
+      const trimmed = loginIdOrEmail.trim()
+      if (!trimmed || !password) {
+        throw new Error('아이디와 비밀번호를 입력해주세요.')
       }
-    } finally {
-      loading.value = false
-    }
-  }
 
-  async function signUp(email: string, password: string, fullName: string) {
-    if (!supabase) {
-      throw new Error('Supabase 환경변수가 설정되지 않았습니다.')
-    }
-    loading.value = true
-    try {
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: { full_name: fullName },
-          emailRedirectTo: `${window.location.origin}${import.meta.env.BASE_URL}`,
-        },
+      // 1. 아이디 또는 이메일을 실제 auth.users 이메일로 변환
+      const { data: resolvedEmail, error: rpcError } = await supabase.rpc('resolve_login_email', {
+        p_login_id: trimmed,
       })
-      if (error) throw error
-      if (data.session && data.user) {
-        demoMode.value = false
-        localStorage.removeItem(DEMO_MODE_STORAGE_KEY)
-        const profile = await fetchProfile(data.user.id)
-        if (profile) {
-          user.value = profile
-          await fetchAllProfiles()
-        }
-        return { needsEmailConfirmation: false }
+
+      if (rpcError) {
+        throw new Error(rpcError.message)
       }
-      return { needsEmailConfirmation: true }
+
+      const authEmail = (resolvedEmail as string | null) || (trimmed.includes('@') ? trimmed : '')
+      if (!authEmail) {
+        throw new Error('존재하지 않거나 비활성화된 아이디입니다.')
+      }
+
+      // 2. Supabase 로그인
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: authEmail,
+        password,
+      })
+      if (error) {
+        throw new Error('아이디 또는 비밀번호가 올바르지 않습니다.')
+      }
+      if (!data.user) {
+        throw new Error('로그인 정보를 확인할 수 없습니다.')
+      }
+
+      const profile = await hydrateSessionUser(data.user.id)
+      if (!profile) {
+        await supabase.auth.signOut()
+        throw new Error('비활성화되었거나 등록되지 않은 계정입니다.')
+      }
+
+      if (profile.role !== 'super_admin' && currentHospital.value && !currentHospital.value.is_active) {
+        await supabase.auth.signOut()
+        user.value = null
+        currentHospital.value = null
+        throw new Error('현재 중지된 병원 계정입니다. 시스템 관리자에게 문의하세요.')
+      }
+
+      return profile
     } finally {
       loading.value = false
     }
   }
 
   async function signOut() {
-    if (demoMode.value) {
-      localStorage.removeItem(DEMO_MODE_STORAGE_KEY)
-      user.value = null
-      if (isSupabaseConfigured) {
-        demoMode.value = false
-      }
-      return
-    }
     if (supabase) {
       await supabase.auth.signOut()
     }
     user.value = null
+    currentHospital.value = null
     allProfiles.value = []
   }
 
-  async function updateUserRole(profileId: string, newRole: UserRole) {
-    if (!canManageUsers.value) {
-      throw new Error('관리자 권한이 필요합니다.')
+  // ============================================================================
+  // 최고 관리자(super_admin) 전용 기능
+  // ============================================================================
+
+  async function createHospitalWithAdmin(payload: {
+    name: string
+    slug: string
+    logo_url: string
+    admin_login_id: string
+    admin_email: string
+    admin_password: string
+    admin_name: string
+  }) {
+    if (!supabase || !isSuperAdmin.value) {
+      throw new Error('최고 관리자 권한이 필요합니다.')
     }
-    if (demoMode.value) {
-      allProfiles.value = allProfiles.value.map((p) =>
-        p.id === profileId ? { ...p, role: newRole } : p,
-      )
-      if (user.value?.id === profileId) {
-        user.value = { ...user.value, role: newRole }
-      }
-      return
-    }
-    if (!supabase) return
-    const { error } = await supabase
-      .from('profiles')
-      .update({ role: newRole })
-      .eq('id', profileId)
-    if (error) throw error
-    await fetchAllProfiles()
-    if (user.value?.id === profileId) {
-      user.value = { ...user.value, role: newRole }
-    }
+    const { data, error } = await supabase.rpc('admin_create_hospital_with_admin', {
+      p_name: payload.name,
+      p_slug: payload.slug,
+      p_logo_url: payload.logo_url,
+      p_admin_login_id: payload.admin_login_id,
+      p_admin_email: payload.admin_email,
+      p_admin_password: payload.admin_password,
+      p_admin_name: payload.admin_name,
+    })
+    if (error) throw new Error(error.message)
+    await Promise.all([fetchAllHospitals(), fetchAllProfiles()])
+    return data as string
   }
 
-  async function toggleUserActive(profileId: string, isActive: boolean) {
-    if (!canManageUsers.value) {
-      throw new Error('관리자 권한이 필요합니다.')
+  async function updateHospital(payload: {
+    id: string
+    name: string
+    slug: string
+    logo_url: string
+    is_active: boolean
+    admin_id?: string | null
+    admin_name?: string
+    admin_email?: string
+    admin_password?: string
+  }) {
+    if (!supabase || !isSuperAdmin.value) {
+      throw new Error('최고 관리자 권한이 필요합니다.')
     }
-    if (demoMode.value) {
-      allProfiles.value = allProfiles.value.map((p) =>
-        p.id === profileId ? { ...p, is_active: isActive } : p,
-      )
-      return
+    const { error } = await supabase.rpc('admin_update_hospital', {
+      p_hospital_id: payload.id,
+      p_name: payload.name,
+      p_slug: payload.slug,
+      p_logo_url: payload.logo_url,
+      p_is_active: payload.is_active,
+      p_admin_id: payload.admin_id || null,
+      p_admin_name: payload.admin_name || null,
+      p_admin_email: payload.admin_email || null,
+      p_admin_password: payload.admin_password || null,
+    })
+    if (error) throw new Error(error.message)
+    await Promise.all([fetchAllHospitals(), fetchAllProfiles()])
+  }
+
+  async function fetchMonthlyHospitalStats(month: string): Promise<HospitalMonthlyStat[]> {
+    if (!supabase || !isSuperAdmin.value) return []
+    const { data, error } = await supabase.rpc('super_admin_monthly_stats', {
+      p_month: month,
+    })
+    if (error) throw new Error(error.message)
+    return (data || []) as HospitalMonthlyStat[]
+  }
+
+  // ============================================================================
+  // 병원 관리자(admin) 멤버 및 본인 계정 관리 기능
+  // ============================================================================
+
+  async function createMember(payload: {
+    full_name: string
+    email: string
+    password: string
+    role: 'desk' | 'staff'
+  }) {
+    if (!supabase || !canManageUsers.value || !activeHospitalId.value) {
+      throw new Error('병원 관리자 권한이 필요합니다.')
     }
-    if (!supabase) return
-    const { error } = await supabase
-      .from('profiles')
-      .update({ is_active: isActive })
-      .eq('id', profileId)
-    if (error) throw error
+    const { error } = await supabase.rpc('admin_create_member', {
+      p_hospital_id: activeHospitalId.value,
+      p_full_name: payload.full_name,
+      p_email: payload.email,
+      p_password: payload.password,
+      p_role: payload.role,
+    })
+    if (error) throw new Error(error.message)
+    await fetchAllProfiles()
+  }
+
+  async function updateMember(payload: {
+    id: string
+    full_name: string
+    email: string
+    role: 'desk' | 'staff' | 'admin'
+    is_active: boolean
+    new_password?: string
+  }) {
+    if (!supabase || !canManageUsers.value) {
+      throw new Error('병원 관리자 권한이 필요합니다.')
+    }
+    const { error } = await supabase.rpc('admin_update_member', {
+      p_member_id: payload.id,
+      p_full_name: payload.full_name,
+      p_email: payload.email,
+      p_role: payload.role,
+      p_is_active: payload.is_active,
+      p_new_password: payload.new_password || null,
+    })
+    if (error) throw new Error(error.message)
+    await fetchAllProfiles()
+  }
+
+  async function updateMyCredentials(payload: {
+    login_id: string
+    full_name: string
+    new_password?: string
+  }) {
+    if (!supabase || !user.value) {
+      throw new Error('로그인이 필요합니다.')
+    }
+    const { error } = await supabase.rpc('update_my_credentials', {
+      p_login_id: payload.login_id,
+      p_full_name: payload.full_name,
+      p_new_password: payload.new_password || null,
+    })
+    if (error) throw new Error(error.message)
+    const refreshed = await fetchProfile(user.value.id)
+    if (refreshed) {
+      user.value = refreshed
+    }
     await fetchAllProfiles()
   }
 
   return {
     user,
+    currentHospital,
+    hospitals,
     allProfiles,
     initialized,
     loading,
-    demoMode,
     isSupabaseConfigured,
     isAuthenticated,
     role,
+    isSuperAdmin,
     isAdmin,
     isDesk,
     isStaff,
@@ -249,14 +363,19 @@ export const useAuthStore = defineStore('auth', () => {
     canManageNotices,
     canManageUsers,
     canImportData,
+    activeHospitalId,
     initialize,
-    enterDemoMode,
-    switchDemoRole,
-    fetchAllProfiles,
     signIn,
-    signUp,
     signOut,
-    updateUserRole,
-    toggleUserActive,
+    fetchHospitalBySlug,
+    setActiveHospitalBySlug,
+    fetchAllHospitals,
+    fetchAllProfiles,
+    createHospitalWithAdmin,
+    updateHospital,
+    fetchMonthlyHospitalStats,
+    createMember,
+    updateMember,
+    updateMyCredentials,
   }
 })
