@@ -180,13 +180,13 @@ const timeSlotOptions = computed(() => {
 })
 
 const sameSlotActiveCount = computed(() => {
-  return store.reservations.filter(
-    (r) =>
-      r.reservation_date === form.value.reservation_date &&
-      r.time_slot === form.value.time_slot &&
-      r.confirm_status !== 'cancelled' &&
-      r.id !== props.editingReservation?.id,
-  ).length
+  const total = store.getSlotActiveCount(form.value.reservation_date, form.value.time_slot)
+  const editingSameActive =
+    props.editingReservation &&
+    props.editingReservation.reservation_date === form.value.reservation_date &&
+    props.editingReservation.time_slot === form.value.time_slot &&
+    props.editingReservation.confirm_status !== 'cancelled'
+  return Math.max(0, total - (editingSameActive ? 1 : 0))
 })
 
 const isOverCapacity = computed(

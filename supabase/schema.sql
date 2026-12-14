@@ -70,6 +70,7 @@ create table if not exists public.patients (
 );
 
 alter table public.patients add column if not exists hospital_id uuid references public.hospitals(id) on delete cascade;
+alter table public.patients add column if not exists created_by uuid references public.profiles(id) on delete set null default auth.uid();
 create index if not exists idx_patients_hospital on public.patients(hospital_id);
 create index if not exists idx_patients_name on public.patients(name);
 create index if not exists idx_patients_phone on public.patients(phone);
@@ -1243,6 +1244,34 @@ create trigger trg_hospitals_auto_redeploy
   after insert or update on public.hospitals
   for each row execute function public.on_hospital_change_redeploy();
 
+-- 14) 일반직원(staff)도 시간대별 예약 가능 인원(정원)은 확인할 수 있도록 고객정보 없이 슬롯 건수만 반환
+create or replace function public.get_hospital_slot_occupancy(p_hospital_id uuid)
+returns table (
+  reservation_date date,
+  time_slot text,
+  active_count bigint
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    r.reservation_date,
+    r.time_slot,
+    count(*)::bigint as active_count
+  from public.reservations r
+  where r.hospital_id = p_hospital_id
+    and r.confirm_status <> 'cancelled'
+    and (
+      public.current_user_role() = 'super_admin'
+      or (public.current_user_role() is not null and p_hospital_id = public.current_user_hospital_id())
+    )
+  group by r.reservation_date, r.time_slot;
+$$;
+
+grant execute on function public.get_hospital_slot_occupancy(uuid) to authenticated;
+
 -- ============================================================================
 -- Row Level Security (RLS) 정책 (병원별 데이터 엄격 격리)
 -- ============================================================================
@@ -1296,12 +1325,27 @@ create policy "profiles_update_admin" on public.profiles
     or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
   );
 
--- patients: 소속 병원 데이터만 조회/등록/수정, 삭제는 관리자
+-- patients: 관리자/원무과는 소속 병원 전체, 일반직원(staff)은 본인이 등록했거나 본인 예약과 연결된 고객만 열람/수정
 drop policy if exists "patients_select" on public.patients;
 create policy "patients_select" on public.patients
   for select using (
     public.current_user_role() = 'super_admin'
-    or (public.current_user_role() is not null and hospital_id = public.current_user_hospital_id())
+    or (
+      public.current_user_role() in ('admin', 'desk')
+      and hospital_id = public.current_user_hospital_id()
+    )
+    or (
+      public.current_user_role() = 'staff'
+      and hospital_id = public.current_user_hospital_id()
+      and (
+        created_by = auth.uid()
+        or exists (
+          select 1 from public.reservations r
+          where r.patient_id = patients.id
+            and r.created_by = auth.uid()
+        )
+      )
+    )
   );
 
 drop policy if exists "patients_insert" on public.patients;
@@ -1315,7 +1359,22 @@ drop policy if exists "patients_update" on public.patients;
 create policy "patients_update" on public.patients
   for update using (
     public.current_user_role() = 'super_admin'
-    or (public.current_user_role() in ('admin', 'desk', 'staff') and hospital_id = public.current_user_hospital_id())
+    or (
+      public.current_user_role() in ('admin', 'desk')
+      and hospital_id = public.current_user_hospital_id()
+    )
+    or (
+      public.current_user_role() = 'staff'
+      and hospital_id = public.current_user_hospital_id()
+      and (
+        created_by = auth.uid()
+        or exists (
+          select 1 from public.reservations r
+          where r.patient_id = patients.id
+            and r.created_by = auth.uid()
+        )
+      )
+    )
   );
 
 drop policy if exists "patients_delete" on public.patients;
@@ -1325,12 +1384,20 @@ create policy "patients_delete" on public.patients
     or (public.current_user_role() = 'admin' and hospital_id = public.current_user_hospital_id())
   );
 
--- reservations: 소속 병원 데이터만 접근
+-- reservations: 관리자/원무과는 소속 병원 전체, 일반직원(staff)은 본인이 등록한 예약만 열람/수정
 drop policy if exists "reservations_select" on public.reservations;
 create policy "reservations_select" on public.reservations
   for select using (
     public.current_user_role() = 'super_admin'
-    or (public.current_user_role() is not null and hospital_id = public.current_user_hospital_id())
+    or (
+      public.current_user_role() in ('admin', 'desk')
+      and hospital_id = public.current_user_hospital_id()
+    )
+    or (
+      public.current_user_role() = 'staff'
+      and hospital_id = public.current_user_hospital_id()
+      and created_by = auth.uid()
+    )
   );
 
 drop policy if exists "reservations_insert" on public.reservations;
@@ -1344,7 +1411,15 @@ drop policy if exists "reservations_update" on public.reservations;
 create policy "reservations_update" on public.reservations
   for update using (
     public.current_user_role() = 'super_admin'
-    or (public.current_user_role() in ('admin', 'desk', 'staff') and hospital_id = public.current_user_hospital_id())
+    or (
+      public.current_user_role() in ('admin', 'desk')
+      and hospital_id = public.current_user_hospital_id()
+    )
+    or (
+      public.current_user_role() = 'staff'
+      and hospital_id = public.current_user_hospital_id()
+      and created_by = auth.uid()
+    )
   );
 
 drop policy if exists "reservations_delete" on public.reservations;

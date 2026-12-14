@@ -228,18 +228,20 @@ const dayBlocks = computed<DayBlock[]>(() => {
 
     for (const slot of allSlots) {
       const items = slotMap?.get(slot) || []
-      const activeCount = items.filter((r) => r.confirm_status !== 'cancelled').length
-      totalBookings += items.length
+      const ownActiveCount = items.filter((r) => r.confirm_status !== 'cancelled').length
+      const totalActiveCount = Math.max(ownActiveCount, store.getSlotActiveCount(date, slot))
+      const hiddenOtherCount = auth.isStaff ? Math.max(0, totalActiveCount - ownActiveCount) : 0
+      totalBookings += items.length + hiddenOtherCount
 
       if (items.length === 0) {
-        if (shouldHideEmpty) continue
+        if (shouldHideEmpty && hiddenOtherCount === 0) continue
         const isAfternoonStart = !seenAfternoon && !isMorningSlot(slot)
         if (isAfternoonStart) seenAfternoon = true
         rows.push({
           key: `${date}-${slot}-empty`,
           timeSlot: slot,
           isFirstOfSlot: true,
-          slotActiveCount: 0,
+          slotActiveCount: totalActiveCount,
           isAfternoonStart,
           reservation: null,
         })
@@ -251,7 +253,7 @@ const dayBlocks = computed<DayBlock[]>(() => {
             key: res.id,
             timeSlot: slot,
             isFirstOfSlot: idx === 0,
-            slotActiveCount: activeCount,
+            slotActiveCount: totalActiveCount,
             isAfternoonStart,
             reservation: res,
           })
@@ -967,14 +969,27 @@ function jumpToDayFromCalendar(date: string) {
                 </td>
               </template>
 
-              <!-- 빈 슬롯 행 -->
+              <!-- 빈 슬롯 행 (일반직원은 타 담당자 예약 건수만 비공개 표시) -->
               <template v-else>
                 <td
                   colspan="9"
-                  class="cursor-pointer px-3 py-1.5 text-[11px] text-slate-300 transition hover:text-emerald-600"
+                  class="cursor-pointer px-3 py-1.5 text-[11px] transition hover:text-emerald-600"
+                  :class="row.slotActiveCount > 0 ? 'text-slate-500' : 'text-slate-300'"
                   @click="openNewBooking(block.date, row.timeSlot)"
                 >
-                  + 예약 가능 (클릭하여 등록)
+                  <template v-if="row.slotActiveCount >= store.settings.max_per_slot">
+                    <span class="font-semibold text-amber-700">
+                      타 담당자 예약 마감 ({{ row.slotActiveCount }}/{{ store.settings.max_per_slot }}명 · 고객정보 비공개)
+                    </span>
+                  </template>
+                  <template v-else-if="row.slotActiveCount > 0">
+                    <span>
+                      타 담당자 예약 {{ row.slotActiveCount }}명 있음 (고객정보 비공개) · + 추가 예약 가능
+                    </span>
+                  </template>
+                  <template v-else>
+                    + 예약 가능 (클릭하여 등록)
+                  </template>
                 </td>
               </template>
             </tr>

@@ -624,10 +624,10 @@ async function handleSaveSettings() {
             </thead>
             <tbody class="divide-y divide-slate-100">
               <tr>
-                <td class="px-3 py-2">예약 조회 / 신규 등록 / 정보 수정</td>
-                <td class="px-3 py-2 text-center font-bold text-emerald-600">가능</td>
-                <td class="px-3 py-2 text-center font-bold text-emerald-600">가능</td>
-                <td class="px-3 py-2 text-center font-bold text-emerald-600">가능</td>
+                <td class="px-3 py-2">예약 및 고객정보 열람 · 수정</td>
+                <td class="px-3 py-2 text-center font-semibold text-amber-700">본인 등록건만 가능 (타 담당자 비공개)</td>
+                <td class="px-3 py-2 text-center font-bold text-sky-700">전체 가능</td>
+                <td class="px-3 py-2 text-center font-bold text-emerald-700">전체 가능</td>
               </tr>
               <tr class="bg-sky-50/40">
                 <td class="px-3 py-2 font-bold">예약확정(V) · 시술여부(V) · 취소 체크</td>

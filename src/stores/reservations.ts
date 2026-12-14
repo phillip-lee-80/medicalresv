@@ -51,6 +51,7 @@ export const useReservationStore = defineStore('reservations', () => {
   const notices = ref<DailyNotice[]>([])
   const settlements = ref<ReservationSettlement[]>([])
   const restocks = ref<ConsumableRestock[]>([])
+  const slotOccupancy = ref<Record<string, number>>({})
   const settings = ref<ClinicSettings>(defaultSettings())
   const loading = ref(false)
   const loadedHospitalId = ref<string | null>(null)
@@ -66,6 +67,32 @@ export const useReservationStore = defineStore('reservations', () => {
 
   function getSettlement(reservationId: string): ReservationSettlement | undefined {
     return settlementMap.value.get(reservationId)
+  }
+
+  function getSlotActiveCount(date: string, timeSlot: string): number {
+    const key = `${date}|${timeSlot}`
+    if (key in slotOccupancy.value) {
+      return slotOccupancy.value[key]
+    }
+    return reservations.value.filter(
+      (r) =>
+        r.reservation_date === date &&
+        r.time_slot === timeSlot &&
+        r.confirm_status !== 'cancelled',
+    ).length
+  }
+
+  async function fetchSlotOccupancy(hospitalId: string) {
+    if (!supabase) return
+    const { data, error } = await supabase.rpc('get_hospital_slot_occupancy', {
+      p_hospital_id: hospitalId,
+    })
+    if (error || !Array.isArray(data)) return
+    const next: Record<string, number> = {}
+    for (const row of data as { reservation_date: string; time_slot: string; active_count: number }[]) {
+      next[`${row.reservation_date}|${row.time_slot}`] = Number(row.active_count) || 0
+    }
+    slotOccupancy.value = next
   }
 
   let realtimeChannel: RealtimeChannel | null = null
@@ -85,6 +112,7 @@ export const useReservationStore = defineStore('reservations', () => {
     notices.value = []
     settlements.value = []
     restocks.value = []
+    slotOccupancy.value = {}
     settings.value = defaultSettings()
     loadedHospitalId.value = null
   }
@@ -100,6 +128,7 @@ export const useReservationStore = defineStore('reservations', () => {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'reservations', filter: `hospital_id=eq.${hospitalId}` },
         (payload) => {
+          fetchSlotOccupancy(hospitalId)
           if (payload.eventType === 'INSERT') {
             const incoming = payload.new as Reservation
             if (!reservations.value.some((r) => r.id === incoming.id)) {
@@ -121,6 +150,7 @@ export const useReservationStore = defineStore('reservations', () => {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'daily_notices', filter: `hospital_id=eq.${hospitalId}` },
         (payload) => {
+          fetchSlotOccupancy(hospitalId)
           if (payload.eventType === 'INSERT') {
             const incoming = payload.new as DailyNotice
             if (!notices.value.some((n) => n.id === incoming.id)) {
@@ -140,6 +170,7 @@ export const useReservationStore = defineStore('reservations', () => {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'patients', filter: `hospital_id=eq.${hospitalId}` },
         (payload) => {
+          fetchSlotOccupancy(hospitalId)
           if (payload.eventType === 'INSERT') {
             const incoming = payload.new as Patient
             if (!patients.value.some((p) => p.id === incoming.id)) {
@@ -275,6 +306,7 @@ export const useReservationStore = defineStore('reservations', () => {
         restocks.value = []
       }
 
+      await fetchSlotOccupancy(hospitalId)
       loadedHospitalId.value = hospitalId
       setupRealtime(hospitalId)
     } finally {
@@ -325,7 +357,7 @@ export const useReservationStore = defineStore('reservations', () => {
       return existing.id
     }
 
-    const newPatientPayload: Omit<Patient, 'id' | 'created_at' | 'updated_at'> = {
+    const newPatientPayload: Omit<Patient, 'id' | 'created_at' | 'updated_at'> & { created_by?: string | null } = {
       hospital_id: hospitalId,
       name: cleanName,
       gender: input.gender || '',
@@ -333,6 +365,7 @@ export const useReservationStore = defineStore('reservations', () => {
       phone: cleanPhone,
       grade: inferredGrade,
       memo: input.notes || '',
+      created_by: auth.user?.id ?? null,
     }
 
     const { data, error } = await supabase
@@ -393,6 +426,7 @@ export const useReservationStore = defineStore('reservations', () => {
       const updated = data as Reservation
       const idx = reservations.value.findIndex((r) => r.id === updated.id)
       if (idx >= 0) reservations.value[idx] = updated
+      await fetchSlotOccupancy(hospitalId)
       return updated
     } else {
       const { data, error } = await supabase
@@ -405,15 +439,18 @@ export const useReservationStore = defineStore('reservations', () => {
       if (!reservations.value.some((r) => r.id === created.id)) {
         reservations.value.push(created)
       }
+      await fetchSlotOccupancy(hospitalId)
       return created
     }
   }
 
   async function deleteReservation(id: string) {
+    const auth = useAuthStore()
     if (!supabase) return
     const { error } = await supabase.from('reservations').delete().eq('id', id)
     if (error) throw error
     reservations.value = reservations.value.filter((r) => r.id !== id)
+    if (auth.activeHospitalId) await fetchSlotOccupancy(auth.activeHospitalId)
   }
 
   async function updateConfirmStatus(id: string, status: ConfirmStatus) {
@@ -843,6 +880,7 @@ export const useReservationStore = defineStore('reservations', () => {
     restocks,
     settlementMap,
     getSettlement,
+    getSlotActiveCount,
     settings,
     loading,
     realtimeConnected,
