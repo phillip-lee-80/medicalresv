@@ -1272,6 +1272,47 @@ $$;
 
 grant execute on function public.get_hospital_slot_occupancy(uuid) to authenticated;
 
+-- 15) 일반직원(staff)용 방문예약 보드 요약 조회 (고객명·시술내용·진행상태만 반환, 연락처·생년월일·결제비고 등 민감정보 제외)
+create or replace function public.get_hospital_board_summaries(p_hospital_id uuid)
+returns table (
+  id uuid,
+  reservation_date date,
+  time_slot text,
+  referrer text,
+  patient_name text,
+  treatment text,
+  highlight_type text,
+  confirm_status text,
+  treatment_status text,
+  is_own boolean
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    r.id,
+    r.reservation_date,
+    r.time_slot,
+    r.referrer,
+    r.patient_name,
+    r.treatment,
+    r.highlight_type,
+    r.confirm_status,
+    r.treatment_status,
+    (r.created_by = auth.uid()) as is_own
+  from public.reservations r
+  where r.hospital_id = p_hospital_id
+    and (
+      public.current_user_role() = 'super_admin'
+      or (public.current_user_role() is not null and p_hospital_id = public.current_user_hospital_id())
+    )
+  order by r.reservation_date asc, r.time_slot asc, r.created_at asc;
+$$;
+
+grant execute on function public.get_hospital_board_summaries(uuid) to authenticated;
+
 -- ============================================================================
 -- Row Level Security (RLS) 정책 (병원별 데이터 엄격 격리)
 -- ============================================================================

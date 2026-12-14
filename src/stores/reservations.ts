@@ -11,6 +11,7 @@ import {
 } from '@/constants/clinic'
 import { formatPhoneNumber } from '@/utils/dates'
 import type {
+  BoardSummaryItem,
   ClinicSettings,
   ConfirmStatus,
   ConsumableItemDef,
@@ -52,6 +53,7 @@ export const useReservationStore = defineStore('reservations', () => {
   const settlements = ref<ReservationSettlement[]>([])
   const restocks = ref<ConsumableRestock[]>([])
   const slotOccupancy = ref<Record<string, number>>({})
+  const boardSummaries = ref<BoardSummaryItem[]>([])
   const settings = ref<ClinicSettings>(defaultSettings())
   const loading = ref(false)
   const loadedHospitalId = ref<string | null>(null)
@@ -84,15 +86,28 @@ export const useReservationStore = defineStore('reservations', () => {
 
   async function fetchSlotOccupancy(hospitalId: string) {
     if (!supabase) return
+    const auth = useAuthStore()
     const { data, error } = await supabase.rpc('get_hospital_slot_occupancy', {
       p_hospital_id: hospitalId,
     })
-    if (error || !Array.isArray(data)) return
-    const next: Record<string, number> = {}
-    for (const row of data as { reservation_date: string; time_slot: string; active_count: number }[]) {
-      next[`${row.reservation_date}|${row.time_slot}`] = Number(row.active_count) || 0
+    if (!error && Array.isArray(data)) {
+      const next: Record<string, number> = {}
+      for (const row of data as { reservation_date: string; time_slot: string; active_count: number }[]) {
+        next[`${row.reservation_date}|${row.time_slot}`] = Number(row.active_count) || 0
+      }
+      slotOccupancy.value = next
     }
-    slotOccupancy.value = next
+
+    if (auth.isStaff) {
+      const { data: sumData, error: sumErr } = await supabase.rpc('get_hospital_board_summaries', {
+        p_hospital_id: hospitalId,
+      })
+      if (!sumErr && Array.isArray(sumData)) {
+        boardSummaries.value = sumData as BoardSummaryItem[]
+      }
+    } else {
+      boardSummaries.value = []
+    }
   }
 
   let realtimeChannel: RealtimeChannel | null = null
@@ -113,6 +128,7 @@ export const useReservationStore = defineStore('reservations', () => {
     settlements.value = []
     restocks.value = []
     slotOccupancy.value = {}
+    boardSummaries.value = []
     settings.value = defaultSettings()
     loadedHospitalId.value = null
   }
@@ -878,6 +894,7 @@ export const useReservationStore = defineStore('reservations', () => {
     notices,
     settlements,
     restocks,
+    boardSummaries,
     settlementMap,
     getSettlement,
     getSlotActiveCount,

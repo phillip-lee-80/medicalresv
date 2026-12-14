@@ -102,6 +102,19 @@ export type ReservationInput = Omit<
   'id' | 'created_at' | 'updated_at' | 'confirmed_by' | 'confirmed_at' | 'completed_by' | 'completed_at'
 >
 
+export interface BoardSummaryItem {
+  id: string
+  reservation_date: string
+  time_slot: string
+  referrer: string
+  patient_name: string
+  treatment: string
+  highlight_type: HighlightType
+  confirm_status: ConfirmStatus
+  treatment_status: TreatmentStatus
+  is_own: boolean
+}
+
 export interface DailyNotice {
   id: string
   hospital_id?: string | null

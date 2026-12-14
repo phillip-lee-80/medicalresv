@@ -121,11 +121,53 @@ onMounted(() => {
 })
 
 // 검색 + 상태 필터링
+interface DisplayReservation extends Reservation {
+  isMasked?: boolean
+}
+
+const allBoardItems = computed<DisplayReservation[]>(() => {
+  if (!auth.isStaff) {
+    return store.reservations
+  }
+  const ownList: DisplayReservation[] = store.reservations.map((r) => ({
+    ...r,
+    isMasked: false,
+  }))
+  const ownIds = new Set(ownList.map((r) => r.id))
+  const otherList: DisplayReservation[] = store.boardSummaries
+    .filter((s) => !s.is_own && !ownIds.has(s.id))
+    .map((s) => ({
+      id: s.id,
+      reservation_date: s.reservation_date,
+      time_slot: s.time_slot,
+      referrer: s.referrer,
+      patient_id: null,
+      patient_name: s.patient_name,
+      gender: '',
+      birth_date: '',
+      phone: '',
+      notes: '',
+      payment_note: '',
+      is_prepaid: false,
+      treatment: s.treatment,
+      highlight_type: s.highlight_type,
+      confirm_status: s.confirm_status,
+      treatment_status: s.treatment_status,
+      isMasked: true,
+    }))
+  return [...ownList, ...otherList].sort((a, b) => {
+    if (a.reservation_date !== b.reservation_date) {
+      return a.reservation_date.localeCompare(b.reservation_date)
+    }
+    return a.time_slot.localeCompare(b.time_slot)
+  })
+})
+
 const hasActiveFilter = computed(
   () => Boolean(searchQuery.value.trim()) || statusFilter.value !== 'all',
 )
 
-function matchesFilter(r: Reservation): boolean {
+function matchesFilter(r: DisplayReservation): boolean {
   const q = searchQuery.value.trim().toLowerCase()
   if (q) {
     const hay = `${r.patient_name} ${r.phone} ${r.referrer} ${r.treatment} ${r.notes} ${r.payment_note}`.toLowerCase()
@@ -144,9 +186,9 @@ const visibleDateSet = computed(() => new Set(visibleDates.value))
 const periodReservations = computed(() => {
   if (viewMode.value === 'calendar') {
     const prefix = `${anchorYear.value}-${String(anchorMonth.value).padStart(2, '0')}`
-    return store.reservations.filter((r) => r.reservation_date.startsWith(prefix))
+    return allBoardItems.value.filter((r) => r.reservation_date.startsWith(prefix))
   }
-  return store.reservations.filter((r) => visibleDateSet.value.has(r.reservation_date))
+  return allBoardItems.value.filter((r) => visibleDateSet.value.has(r.reservation_date))
 })
 
 const filteredPeriodReservations = computed(() => periodReservations.value.filter(matchesFilter))
@@ -176,7 +218,7 @@ const noticesByDate = computed(() => {
 
 // 날짜 -> 슬롯 -> 예약 목록 맵
 const reservationsByDateSlot = computed(() => {
-  const map = new Map<string, Map<string, Reservation[]>>()
+  const map = new Map<string, Map<string, DisplayReservation[]>>()
   for (const r of filteredPeriodReservations.value) {
     let slotMap = map.get(r.reservation_date)
     if (!slotMap) {
@@ -196,7 +238,7 @@ interface DisplayRow {
   isFirstOfSlot: boolean
   slotActiveCount: number
   isAfternoonStart: boolean
-  reservation: Reservation | null
+  reservation: DisplayReservation | null
 }
 
 interface DayBlock {
@@ -228,13 +270,12 @@ const dayBlocks = computed<DayBlock[]>(() => {
 
     for (const slot of allSlots) {
       const items = slotMap?.get(slot) || []
-      const ownActiveCount = items.filter((r) => r.confirm_status !== 'cancelled').length
-      const totalActiveCount = Math.max(ownActiveCount, store.getSlotActiveCount(date, slot))
-      const hiddenOtherCount = auth.isStaff ? Math.max(0, totalActiveCount - ownActiveCount) : 0
-      totalBookings += items.length + hiddenOtherCount
+      const activeCount = items.filter((r) => r.confirm_status !== 'cancelled').length
+      const totalActiveCount = Math.max(activeCount, store.getSlotActiveCount(date, slot))
+      totalBookings += items.length
 
       if (items.length === 0) {
-        if (shouldHideEmpty && hiddenOtherCount === 0) continue
+        if (shouldHideEmpty) continue
         const isAfternoonStart = !seenAfternoon && !isMorningSlot(slot)
         if (isAfternoonStart) seenAfternoon = true
         rows.push({
@@ -283,7 +324,7 @@ const dayBlocks = computed<DayBlock[]>(() => {
 // 월간 캘린더 셀 데이터
 const calendarCells = computed(() => {
   return getCalendarGridDates(anchorYear.value, anchorMonth.value).map((cell) => {
-    const list = store.reservations
+    const list = allBoardItems.value
       .filter((r) => r.reservation_date === cell.date && matchesFilter(r))
       .sort((a, b) => a.time_slot.localeCompare(b.time_slot))
     return {
@@ -306,7 +347,11 @@ function openNewBooking(date: string, time = '09:30') {
   bookingModalOpen.value = true
 }
 
-function openEditBooking(res: Reservation) {
+function openEditBooking(res: DisplayReservation) {
+  if (res.isMasked) {
+    toast.info('타 담당자가 등록한 예약은 고객명·시술내용만 확인할 수 있으며 수정할 수 없습니다.')
+    return
+  }
   editingReservation.value = res
   modalDate.value = res.reservation_date
   modalTime.value = res.time_slot
@@ -373,7 +418,7 @@ async function handleCycleTreatment(res: Reservation) {
 }
 
 function handleExportCurrent() {
-  const list = filteredPeriodReservations.value
+  const list = filteredPeriodReservations.value.filter((r) => !r.isMasked)
   if (list.length === 0) {
     toast.info('내보낼 예약 데이터가 없습니다.')
     return
@@ -827,13 +872,15 @@ function jumpToDayFromCalendar(date: string) {
               <!-- 예약이 있는 행 -->
               <template v-if="row.reservation">
                 <td
-                  class="cursor-pointer border-r border-slate-200/80 px-2.5 py-2 text-slate-700"
+                  class="border-r border-slate-200/80 px-2.5 py-2 text-slate-700"
+                  :class="row.reservation.isMasked ? 'cursor-default' : 'cursor-pointer'"
                   @click="openEditBooking(row.reservation)"
                 >
                   {{ row.reservation.referrer || '-' }}
                 </td>
                 <td
-                  class="cursor-pointer border-r border-slate-200/80 px-2.5 py-2"
+                  class="border-r border-slate-200/80 px-2.5 py-2"
+                  :class="row.reservation.isMasked ? 'cursor-default' : 'cursor-pointer'"
                   @click="openEditBooking(row.reservation)"
                 >
                   <div class="flex items-center justify-between gap-1">
@@ -843,26 +890,37 @@ function jumpToDayFromCalendar(date: string) {
                     >
                       {{ row.reservation.patient_name }}
                     </span>
-                    <Pencil class="h-3 w-3 shrink-0 text-slate-300" />
+                    <Lock v-if="row.reservation.isMasked" class="h-3 w-3 shrink-0 text-slate-300" title="타 담당자 예약" />
+                    <Pencil v-else class="h-3 w-3 shrink-0 text-slate-300" />
                   </div>
                 </td>
                 <td
-                  class="cursor-pointer border-r border-slate-200/80 px-1.5 py-2 text-center text-slate-600"
+                  class="border-r border-slate-200/80 px-1.5 py-2 text-center text-slate-600"
+                  :class="row.reservation.isMasked ? 'cursor-default text-slate-300' : 'cursor-pointer'"
                   @click="openEditBooking(row.reservation)"
                 >
-                  {{ row.reservation.gender || '-' }}
+                  {{ row.reservation.isMasked ? '-' : (row.reservation.gender || '-') }}
                 </td>
                 <td
-                  class="cursor-pointer border-r border-slate-200/80 px-2.5 py-2 font-mono text-[11px] text-slate-600"
+                  class="border-r border-slate-200/80 px-2.5 py-2 font-mono text-[11px]"
+                  :class="row.reservation.isMasked ? 'cursor-default text-slate-400' : 'cursor-pointer text-slate-600'"
                   @click="openEditBooking(row.reservation)"
                 >
-                  {{ row.reservation.phone || '-' }}
+                  <span v-if="row.reservation.isMasked" class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-sans text-slate-400">
+                    비공개
+                  </span>
+                  <span v-else>{{ row.reservation.phone || '-' }}</span>
                 </td>
                 <td
-                  class="cursor-pointer border-r border-slate-200/80 px-2.5 py-2"
+                  class="border-r border-slate-200/80 px-2.5 py-2"
+                  :class="row.reservation.isMasked ? 'cursor-default' : 'cursor-pointer'"
                   @click="openEditBooking(row.reservation)"
                 >
+                  <span v-if="row.reservation.isMasked" class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-400">
+                    비공개
+                  </span>
                   <span
+                    v-else
                     :class="
                       /로얄|골드|VIP|늦음/i.test(row.reservation.notes)
                         ? 'font-bold text-rose-600'
@@ -873,15 +931,19 @@ function jumpToDayFromCalendar(date: string) {
                   </span>
                 </td>
                 <td
-                  class="cursor-pointer border-r border-slate-200/80 px-2.5 py-2"
-                  :class="
-                    row.reservation.is_prepaid && row.reservation.confirm_status !== 'cancelled'
+                  class="border-r border-slate-200/80 px-2.5 py-2"
+                  :class="[
+                    row.reservation.isMasked ? 'cursor-default' : 'cursor-pointer',
+                    !row.reservation.isMasked && row.reservation.is_prepaid && row.reservation.confirm_status !== 'cancelled'
                       ? 'bg-yellow-200/80 font-semibold text-amber-950'
-                      : 'text-slate-700'
-                  "
+                      : 'text-slate-700',
+                  ]"
                   @click="openEditBooking(row.reservation)"
                 >
-                  <div class="flex items-center gap-1">
+                  <span v-if="row.reservation.isMasked" class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-400">
+                    비공개
+                  </span>
+                  <div v-else class="flex items-center gap-1">
                     <span v-if="row.reservation.payment_note">{{ row.reservation.payment_note }}</span>
                     <span
                       v-else-if="row.reservation.is_prepaid"
@@ -892,8 +954,11 @@ function jumpToDayFromCalendar(date: string) {
                   </div>
                 </td>
                 <td
-                  class="cursor-pointer border-r border-slate-200/80 px-2.5 py-2 leading-snug"
-                  :class="row.reservation.confirm_status === 'cancelled' ? 'line-through text-slate-400' : 'text-slate-800'"
+                  class="border-r border-slate-200/80 px-2.5 py-2 leading-snug"
+                  :class="[
+                    row.reservation.isMasked ? 'cursor-default' : 'cursor-pointer',
+                    row.reservation.confirm_status === 'cancelled' ? 'line-through text-slate-400' : 'text-slate-800',
+                  ]"
                   @click="openEditBooking(row.reservation)"
                 >
                   {{ row.reservation.treatment }}
@@ -969,27 +1034,14 @@ function jumpToDayFromCalendar(date: string) {
                 </td>
               </template>
 
-              <!-- 빈 슬롯 행 (일반직원은 타 담당자 예약 건수만 비공개 표시) -->
+              <!-- 빈 슬롯 행 -->
               <template v-else>
                 <td
                   colspan="9"
-                  class="cursor-pointer px-3 py-1.5 text-[11px] transition hover:text-emerald-600"
-                  :class="row.slotActiveCount > 0 ? 'text-slate-500' : 'text-slate-300'"
+                  class="cursor-pointer px-3 py-1.5 text-[11px] text-slate-300 transition hover:text-emerald-600"
                   @click="openNewBooking(block.date, row.timeSlot)"
                 >
-                  <template v-if="row.slotActiveCount >= store.settings.max_per_slot">
-                    <span class="font-semibold text-amber-700">
-                      타 담당자 예약 마감 ({{ row.slotActiveCount }}/{{ store.settings.max_per_slot }}명 · 고객정보 비공개)
-                    </span>
-                  </template>
-                  <template v-else-if="row.slotActiveCount > 0">
-                    <span>
-                      타 담당자 예약 {{ row.slotActiveCount }}명 있음 (고객정보 비공개) · + 추가 예약 가능
-                    </span>
-                  </template>
-                  <template v-else>
-                    + 예약 가능 (클릭하여 등록)
-                  </template>
+                  + 예약 가능 (클릭하여 등록)
                 </td>
               </template>
             </tr>
