@@ -744,7 +744,7 @@ begin
   insert into public.clinic_settings (hospital_id, key, value)
   values
     (v_hospital_id, 'max_per_slot', '2'::jsonb),
-    (v_hospital_id, 'treatment_presets', '["유포톤", "PRP IV", "PRP SKIN", "고압산소", "광양자", "알리온", "코어셀", "엑소좀", "아티좀", "추출물", "나드수액", "마운자로 처방", "보톡스", "줄기세포 상담"]'::jsonb),
+    (v_hospital_id, 'treatment_presets', '["유포톤", "PRP IV", "PRP SKIN", "고압산소", "광양자", "알리온", "시크리톰", "코어셀", "엑소좀", "아티좀", "나드수액", "마운자로 처방", "보톡스", "줄기세포 상담"]'::jsonb),
     (v_hospital_id, 'referrer_presets', '["원장님", "센터장", "실장님", "원무과", "지인소개"]'::jsonb)
   on conflict (hospital_id, key) do nothing;
 
@@ -1574,9 +1574,15 @@ begin
   insert into public.clinic_settings (hospital_id, key, value)
   values
     (v_bomdream_id, 'max_per_slot', '2'::jsonb),
-    (v_bomdream_id, 'treatment_presets', '["유포톤", "PRP IV", "PRP SKIN", "고압산소", "광양자", "알리온", "코어셀", "엑소좀", "아티좀", "추출물", "나드수액", "마운자로 처방", "보톡스", "줄기세포 상담"]'::jsonb),
+    (v_bomdream_id, 'treatment_presets', '["유포톤", "PRP IV", "PRP SKIN", "고압산소", "광양자", "알리온", "시크리톰", "코어셀", "엑소좀", "아티좀", "나드수액", "마운자로 처방", "보톡스", "줄기세포 상담"]'::jsonb),
     (v_bomdream_id, 'referrer_presets', '["원장님", "센터장", "실장님", "원무과", "지인소개"]'::jsonb)
   on conflict (hospital_id, key) do nothing;
+
+  -- 기존 병원 프리셋에서도 '추출물' 제거 및 '시크리톰'을 '코어셀' 앞에 반영
+  update public.clinic_settings
+  set value = '["유포톤", "PRP IV", "PRP SKIN", "고압산소", "광양자", "알리온", "시크리톰", "코어셀", "엑소좀", "아티좀", "나드수액", "마운자로 처방", "보톡스", "줄기세포 상담"]'::jsonb
+  where key = 'treatment_presets'
+    and value::text like '%추출물%';
 
   -- 2. 시스템 최고 관리자 (id: locolona / pw: $1q2w3e4r$)
   if not exists (select 1 from public.profiles where lower(login_id) = 'locolona') then

@@ -145,7 +145,7 @@ function resetForm() {
     form.value = {
       reservation_date: props.initialDate,
       time_slot: props.initialTime || '09:30',
-      referrer: '',
+      referrer: auth.user?.full_name || auth.user?.login_id || '',
       patient_id: p?.id ?? null,
       patient_name: p?.name ?? '',
       gender: p?.gender ?? '',
@@ -586,8 +586,9 @@ const highlightKeys: HighlightType[] = ['none', 'royal', 'vip', 'staff']
               <textarea
                 v-model="form.treatment"
                 rows="2"
-                placeholder="예: 유포톤+PRP IV+추출물+코어셀+고압산소 / 알리온 2/3회차"
+                placeholder="예: 유포톤+PRP IV+시크리톰+코어셀+고압산소 / 알리온 2/3회차"
                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                :class="form.treatment.includes('코어셀') ? 'text-rose-600 font-semibold' : ''"
               />
               <div class="mt-1.5 flex flex-wrap items-center gap-1">
                 <span class="mr-1 text-[11px] font-medium text-slate-400">빠른 추가:</span>
@@ -595,7 +596,12 @@ const highlightKeys: HighlightType[] = ['none', 'royal', 'vip', 'staff']
                   v-for="preset in store.settings.treatment_presets"
                   :key="preset"
                   type="button"
-                  class="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
+                  class="rounded-md border px-2 py-0.5 text-[11px] font-medium transition"
+                  :class="
+                    preset === '코어셀'
+                      ? 'border-rose-200 bg-rose-50/80 font-bold text-rose-600 hover:border-rose-300 hover:bg-rose-100'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800'
+                  "
                   @click="appendTreatment(preset)"
                 >
                   + {{ preset }}

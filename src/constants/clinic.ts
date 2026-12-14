@@ -22,10 +22,10 @@ export const DEFAULT_TREATMENT_PRESETS = [
   '고압산소',
   '광양자',
   '알리온',
+  '시크리톰',
   '코어셀',
   '엑소좀',
   '아티좀',
-  '추출물',
   '나드수액',
   '마운자로 처방',
   '보톡스',
@@ -93,18 +93,18 @@ export const HIGHLIGHT_META: Record<
   },
   royal: {
     label: '로얄 / 골드 (VIP 패키지)',
-    rowClass: 'bg-orange-50/85 hover:bg-orange-100/75',
-    dotClass: 'bg-orange-200 border border-orange-300',
+    rowClass: 'bg-orange-200/80 hover:bg-orange-200',
+    dotClass: 'bg-orange-400 border border-orange-500',
   },
   vip: {
     label: '특별 / 외부 VIP',
-    rowClass: 'bg-sky-50/85 hover:bg-sky-100/75',
-    dotClass: 'bg-sky-200 border border-sky-300',
+    rowClass: 'bg-sky-200/80 hover:bg-sky-200',
+    dotClass: 'bg-sky-400 border border-sky-500',
   },
   staff: {
     label: '직원 / 지인 / 데모',
-    rowClass: 'bg-slate-100/85 hover:bg-slate-200/70',
-    dotClass: 'bg-slate-300 border border-slate-400',
+    rowClass: 'bg-slate-200/75 hover:bg-slate-200',
+    dotClass: 'bg-slate-400 border border-slate-500',
   },
 }
 

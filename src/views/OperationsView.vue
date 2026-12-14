@@ -52,6 +52,14 @@ function moveMonth(delta: number) {
   selectedMonth.value = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`
 }
 
+function splitTreatmentParts(text: string): { text: string; isCorecell: boolean }[] {
+  if (!text) return []
+  return text
+    .split(/(코어셀)/g)
+    .filter((p) => p.length > 0)
+    .map((part) => ({ text: part, isCorecell: part === '코어셀' }))
+}
+
 // 취소되지 않은 모든 유효 예약 맵 (소모품 사용 집계 시 취소된 예약은 제외)
 const validReservationMap = computed(() => {
   const map = new Map<string, Reservation>()
@@ -802,7 +810,11 @@ function handleExportOperationsExcel() {
                   {{ store.getSettlement(res.id)?.stage_info || '' }}
                 </td>
                 <td class="border-r border-slate-200 px-2 py-2 text-slate-800">
-                  {{ res.treatment }}
+                  <template v-for="(part, pIdx) in splitTreatmentParts(res.treatment)" :key="pIdx">
+                    <span :class="part.isCorecell ? 'font-bold text-rose-600' : ''">
+                      {{ part.text }}
+                    </span>
+                  </template>
                 </td>
                 <td class="border-r border-slate-200 px-2 py-2 text-right font-mono font-bold">
                   <span v-if="(store.getSettlement(res.id)?.amount || 0) > 0" class="text-slate-900">

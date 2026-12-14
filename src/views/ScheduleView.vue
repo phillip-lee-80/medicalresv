@@ -431,6 +431,14 @@ function jumpToDayFromCalendar(date: string) {
   anchorDate.value = date
   viewMode.value = 'day'
 }
+
+function splitTreatmentParts(text: string): { text: string; isCorecell: boolean }[] {
+  if (!text) return []
+  return text
+    .split(/(코어셀)/g)
+    .filter((p) => p.length > 0)
+    .map((part) => ({ text: part, isCorecell: part === '코어셀' }))
+}
 </script>
 
 <template>
@@ -961,7 +969,17 @@ function jumpToDayFromCalendar(date: string) {
                   ]"
                   @click="openEditBooking(row.reservation)"
                 >
-                  {{ row.reservation.treatment }}
+                  <template v-for="(part, pIdx) in splitTreatmentParts(row.reservation.treatment)" :key="pIdx">
+                    <span
+                      :class="
+                        part.isCorecell && row.reservation.confirm_status !== 'cancelled'
+                          ? 'font-bold text-rose-600'
+                          : ''
+                      "
+                    >
+                      {{ part.text }}
+                    </span>
+                  </template>
                 </td>
 
                 <!-- 예약확정 (원무과 체크) -->
@@ -1126,10 +1144,14 @@ function jumpToDayFromCalendar(date: string) {
                 res.confirm_status === 'cancelled'
                   ? 'bg-slate-100 text-slate-400 line-through'
                   : res.highlight_type === 'royal'
-                    ? 'bg-orange-100 text-orange-900'
-                    : res.confirm_status === 'confirmed'
-                      ? 'bg-emerald-50 text-emerald-900'
-                      : 'bg-slate-100 text-slate-700'
+                    ? 'bg-orange-200 text-orange-950 font-semibold'
+                    : res.highlight_type === 'vip'
+                      ? 'bg-sky-200 text-sky-950 font-semibold'
+                      : res.highlight_type === 'staff'
+                        ? 'bg-slate-200 text-slate-800'
+                        : res.confirm_status === 'confirmed'
+                          ? 'bg-emerald-50 text-emerald-900'
+                          : 'bg-slate-100 text-slate-700'
               "
               @click="openEditBooking(res)"
             >
