@@ -503,20 +503,17 @@ const highlightKeys: HighlightType[] = ['none', 'royal', 'vip', 'staff']
             </div>
           </div>
 
-          <!-- 2. 고객 정보 (기존 고객 자동완성) -->
+          <!-- 2. 고객 정보 -->
           <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
             <div class="mb-3 flex items-center justify-between">
               <h3 class="flex items-center gap-1.5 text-xs font-bold text-slate-800">
                 <UserCheck class="h-4 w-4 text-emerald-600" />
                 <span>고객 정보</span>
               </h3>
-              <span class="text-[11px] text-slate-500">
-                기존 고객명을 입력하면 연락처·등급이 자동완성됩니다.
-              </span>
             </div>
 
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <div class="relative sm:col-span-4">
+              <div class="sm:col-span-4">
                 <label class="mb-1 block text-xs font-semibold text-slate-700">고객명 *</label>
                 <input
                   v-model="form.patient_name"
@@ -525,41 +522,8 @@ const highlightKeys: HighlightType[] = ['none', 'royal', 'vip', 'staff']
                   autocomplete="off"
                   placeholder="고객 성함"
                   class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                  @focus="showSuggestions = true"
-                  @input="
-                    form.patient_id = null;
-                    showSuggestions = true
-                  "
+                  @input="form.patient_id = null"
                 />
-                <!-- 자동완성 목록 -->
-                <div
-                  v-if="showSuggestions && patientSuggestions.length > 0"
-                  class="absolute left-0 right-0 z-20 mt-1 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
-                >
-                  <button
-                    v-for="p in patientSuggestions"
-                    :key="p.id"
-                    type="button"
-                    class="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-emerald-50"
-                    @click="selectPatient(p)"
-                  >
-                    <div>
-                      <span class="font-bold text-slate-900">{{ p.name }}</span>
-                      <span v-if="p.gender" class="ml-1 text-slate-500">({{ p.gender }})</span>
-                      <span
-                        v-if="p.grade !== 'normal'"
-                        class="ml-1.5 rounded px-1.5 py-0.5 text-[10px]"
-                        :class="PATIENT_GRADE_META[p.grade].badgeClass"
-                      >
-                        {{ PATIENT_GRADE_META[p.grade].label }}
-                      </span>
-                      <div class="text-[11px] text-slate-500">{{ p.phone || '연락처 없음' }}</div>
-                    </div>
-                    <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                      방문 {{ getPatientVisitCount(p.id) }}회
-                    </span>
-                  </button>
-                </div>
               </div>
 
               <div class="sm:col-span-3">
